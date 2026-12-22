@@ -26,6 +26,8 @@
 		...( cfg.kind === 'term' ? { term_description: __( 'Term description', 'rustseo' ) } : { excerpt: __( 'Excerpt', 'rustseo' ), category: __( 'Main category', 'rustseo' ), author: __( 'Author', 'rustseo' ), focus: __( 'Keyphrase', 'rustseo' ) } ),
 	};
 
+	Object.assign( TAGS, cfg.moreTags );
+
 	const plain = ( html ) => {
 		const doc = new DOMParser().parseFromString( String( html || '' ).replace( /<!--[\s\S]*?-->/g, '' ).replace( /<(h[1-6]|figcaption|script|style)\b[\s\S]*?<\/\1>/gi, ' ' ).replace( /<\/(p|li|div)>|<br\s*\/?>/gi, ' $&' ).replace( /\[\/?[a-z][\w-]*(?:\s[^\]]*)?\]/gi, ' ' ), 'text/html' );
 		return doc.body.textContent.replace( /\s+/g, ' ' ).trim();
@@ -201,6 +203,8 @@
 	] );
 
 	function Panel( { live, fields, set } ) {
+		// Text from page builders and custom fields, as last saved.
+		const whole = cfg.extra ? ( live.content || '' ) + cfg.extra : live.content;
 		const vars = {
 			...cfg.vars,
 			title: live.title || '',
@@ -226,7 +230,7 @@
 		}, [ main ] );
 
 		const paper = {
-			title: props.title, titleWidth: pixels( props.title ), description: fill( fields.description, vars ), heading: live.title, slug: live.slug || '', content: live.content, focus: fields.focus,
+			title: props.title, titleWidth: pixels( props.title ), description: fill( fields.description, vars ), heading: live.title, slug: live.slug || '', content: whole, focus: fields.focus,
 			cornerstone: fields.cornerstone === '1', home: cfg.home, image: !! live.image, locale: cfg.locale, duplicates, isTerm: cfg.kind === 'term',
 		};
 		// Scoring waits for a pause, so typing never stutters.

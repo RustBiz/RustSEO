@@ -1,7 +1,7 @@
 <?php
 namespace RustSEO\Modules;
 
-use RustSEO\Core\{Database, Fields, Module, Plugin, Text};
+use RustSEO\Core\{Database, Fields, Module, Plugin, Source, Text};
 
 defined( 'ABSPATH' ) || exit;
 
@@ -43,13 +43,14 @@ class Links extends Module {
 	}
 
 	/** Record a post's links and telling words. */
-	public static function index( $post ) {
+	public static function index( $post, $html = null ) {
+		$html ??= $post->post_content . Source::extra( $post );
 		global $wpdb;
 		$table = Database::table( 'links' );
 		$wpdb->delete( $table, array( 'post_id' => $post->ID ) );
 		$home = wp_parse_url( home_url(), PHP_URL_HOST );
 		$seen = array();
-		preg_match_all( '/<a\s[^>]*href=["\']([^"\'#][^"\']*)["\']/i', $post->post_content, $m );
+		preg_match_all( '/<a\s[^>]*href=["\']([^"\'#][^"\']*)["\']/i', $html, $m );
 		foreach ( $m[1] as $url ) {
 			$url = html_entity_decode( $url );
 			if ( isset( $seen[ $url ] ) || preg_match( '/^(mailto|tel|sms|javascript|data):/i', $url ) ) {
@@ -65,7 +66,7 @@ class Links extends Module {
 			$wpdb->insert( $table, array( 'post_id' => $post->ID, 'target_id' => $target, 'type' => $internal ? 'internal' : 'external', 'url' => mb_substr( $url, 0, 500 ) ) );
 		}
 
-		$stems = Text::stems( Text::plain( $post->post_content ) );
+		$stems = Text::stems( Text::plain( $html ) );
 		foreach ( Text::stems( $post->post_title . ' ' . Fields::get( 'post', $post->ID, 'focus' ) ) as $stem => $n ) {
 			$stems[ $stem ] = ( $stems[ $stem ] ?? 0 ) + 8 * $n; // The title says most about the topic.
 		}
@@ -165,7 +166,7 @@ class Links extends Module {
 				'title' => html_entity_decode( get_the_title( $id ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ?: __( '(no title)', 'rustseo' ),
 				'url'   => get_permalink( $id ),
 				'edit'  => get_edit_post_link( $id, 'raw' ),
-				'from'  => count( $out ) < 25 && $words ? array_map( static fn( $s ) => $s + array( 'edit' => get_edit_post_link( $s['id'], 'raw' ) ), self::suggest( $id, get_the_title( $id ) . ' ' . get_post_field( 'post_content', $id ), 3 ) ) : array(),
+				'from'  => count( $out ) < 25 && $words ? array_map( static fn( $s ) => $s + array( 'edit' => get_edit_post_link( $s['id'], 'raw' ) ), self::suggest( $id, get_the_title( $id ) . ' ' . Source::html( get_post( $id ) ), 3 ) ) : array(),
 			);
 		}
 		return array( 'rows' => $out, 'total' => self::orphans( 0, true ), 'unread' => self::unread() );

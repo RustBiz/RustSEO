@@ -13,6 +13,7 @@ class Admin extends Module {
 	/** view file => capability needed */
 	const VIEWS = array(
 		'overview'  => 'edit_others_posts',
+		'setup'     => 'rustseo_manage',
 		'content'   => 'edit_others_posts',
 		'links'     => 'edit_others_posts',
 		'images'    => 'edit_others_posts',
@@ -44,7 +45,9 @@ class Admin extends Module {
 		$url = RUSTSEO_URL . 'assets/js/';
 		wp_register_script( 'rustseo-audit', $url . 'audit.js', array( 'rustseo-ui' ), RUSTSEO_VERSION, true );
 		wp_set_script_translations( 'rustseo-audit', 'rustseo' );
-		wp_enqueue_script( 'rustseo-admin', $url . 'admin.js', array( 'rustseo-ui', 'rustseo-audit' ), RUSTSEO_VERSION, true );
+		wp_register_script( 'rustseo-importer', $url . 'importer.js', array( 'rustseo-ui' ), RUSTSEO_VERSION, true );
+		wp_set_script_translations( 'rustseo-importer', 'rustseo' );
+		wp_enqueue_script( 'rustseo-admin', $url . 'admin.js', array( 'rustseo-ui', 'rustseo-audit', 'rustseo-importer' ), RUSTSEO_VERSION, true );
 		wp_set_script_translations( 'rustseo-admin', 'rustseo' );
 
 		foreach ( self::VIEWS as $view => $cap ) {
@@ -58,12 +61,17 @@ class Admin extends Module {
 
 		$data = array(
 			'version'   => RUSTSEO_VERSION,
+			'canManage'    => current_user_can( 'rustseo_manage' ),
 			'canEditFiles' => current_user_can( 'manage_options' ) && ! ( defined( 'DISALLOW_FILE_EDIT' ) && DISALLOW_FILE_EDIT ),
 			'home'      => home_url(),
+			'plugins'   => admin_url( 'plugins.php' ),
+			'conflict'  => Plugin::conflict(),
+			'setupDone' => (bool) get_option( Setup::DONE ),
+			'woo'       => class_exists( 'WooCommerce' ),
 			'siteName'  => html_entity_decode( get_bloginfo( 'name' ), ENT_QUOTES, 'UTF-8' ),
 			'siteIcon'  => get_site_icon_url( 64 ),
 			'types'     => wp_list_pluck( Plugin::post_types(), 'label' ),
-			'variables' => Variables::LABELS,
+			'variables' => Variables::labels(),
 			'sitemap'   => Settings::get( 'sitemap_on' ) ? Sitemaps::url() : '',
 			'sample'    => array(
 				'sitename' => html_entity_decode( get_bloginfo( 'name' ), ENT_QUOTES, 'UTF-8' ),

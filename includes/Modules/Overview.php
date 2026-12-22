@@ -73,7 +73,7 @@ class Overview extends Module {
 		$conflict = Plugin::conflict();
 		if ( $conflict ) {
 			/* translators: %s: plugin name */
-			$add( false, 'bad', '', sprintf( __( '%s is still active, so RustSEO is not adding anything to your pages. Deactivate it when you are ready to switch.', 'rustseo' ), $conflict ), admin_url( 'plugins.php' ), __( 'Plugins', 'rustseo' ) );
+			$add( false, 'bad', '', sprintf( __( '%s is still active, so RustSEO is not adding anything to your pages. Import its data, then deactivate it.', 'rustseo' ), $conflict ), '#/tools', __( 'Import', 'rustseo' ) );
 		}
 		$add( (bool) get_option( 'blog_public' ), 'bad', __( 'Search engines are allowed to index this site.', 'rustseo' ), __( 'This site asks search engines to stay away.', 'rustseo' ), admin_url( 'options-reading.php' ), __( 'Reading settings', 'rustseo' ) );
 		$add( (bool) get_option( 'permalink_structure' ), 'bad', __( 'Addresses use readable words.', 'rustseo' ), __( 'Addresses look like ?p=123. Choose "Post name" instead.', 'rustseo' ), admin_url( 'options-permalink.php' ), __( 'Permalinks', 'rustseo' ) );

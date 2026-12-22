@@ -28,12 +28,21 @@ final class Plugin {
 		'Links',
 		'Images',
 		'Content',
+		'Addons',
+		'Importer',
+		'Setup',
 		'Overview',
 		'Htaccess',
 		'Ai',
 		'Editor',
 		'Admin',
 	);
+
+	/** Work with other plugins. They do nothing if that plugin is missing. In includes/Integrations/. */
+	const INTEGRATIONS = array( 'Elementor', 'Acf' );
+
+	/** Optional, off by default. Setting `addon_{id}` => class in includes/Addons/. */
+	const ADDONS = array( 'local' => 'Local', 'woo' => 'Woo', 'video' => 'Video', 'news' => 'News' );
 
 	/** @var Module[] */
 	private static $modules = array();
@@ -46,6 +55,7 @@ final class Plugin {
 	public static function activate() {
 		Database::install();
 		Roles::install();
+		\RustSEO\Modules\Setup::schedule();
 	}
 
 	public static function load() {
@@ -57,7 +67,15 @@ final class Plugin {
 		\RustSEO\Indexables\Watcher::hooks();
 		add_action( 'init', array( Database::class, 'maybe_upgrade' ), 5 );
 
-		$classes = array_map( static fn( $m ) => 'RustSEO\\Modules\\' . $m, self::MODULES );
+		$classes = array_merge(
+			array_map( static fn( $m ) => 'RustSEO\\Modules\\' . $m, self::MODULES ),
+			array_map( static fn( $m ) => 'RustSEO\\Integrations\\' . $m, self::INTEGRATIONS )
+		);
+		foreach ( self::ADDONS as $id => $class ) {
+			if ( Settings::raw( "addon_$id" ) ) {
+				$classes[] = 'RustSEO\\Addons\\' . $class;
+			}
+		}
 
 		/** Add or remove modules: an array of class names extending RustSEO\Core\Module. */
 		foreach ( apply_filters( 'rustseo_modules', $classes ) as $class ) {

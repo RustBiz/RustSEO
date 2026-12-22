@@ -2,6 +2,7 @@
  * RustSEO admin app: header, navigation and the view registry.
  *
  * A view file calls RustSEO.registerView( { id, label, order, render } ).
+ * hidden: true keeps it out of the navigation.
  * render is a component; it receives { path }, the part of the address after
  * the view's id: "#/settings/social" gives path "social".
  */
@@ -32,7 +33,7 @@
 		return h( 'div', { className: 'rseo-app' },
 			h( 'header', { className: 'rseo-top' },
 				h( 'h1', null, 'Rust', h( 'span', null, 'SEO' ) ),
-				h( 'nav', { 'aria-label': 'RustSEO' }, views.map( ( v ) => h( 'a', { key: v.id, href: '#/' + v.id, 'aria-current': v === view ? 'page' : undefined }, v.label ) ) ) ),
+				h( 'nav', { 'aria-label': 'RustSEO' }, views.filter( ( v ) => ! v.hidden ).map( ( v ) => h( 'a', { key: v.id, href: '#/' + v.id, 'aria-current': v === view ? 'page' : undefined }, v.label ) ) ) ),
 			h( 'main', null, view ? h( view.render, { path: route.path, key: view.id } ) : __( 'Nothing to show.', 'rustseo' ) ) );
 	}
 

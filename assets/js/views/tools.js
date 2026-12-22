@@ -1,4 +1,4 @@
-/** Tools: rebuild the index, move settings between sites, edit .htaccess. */
+/** Tools: import, rebuild the index, move settings between sites, edit .htaccess. */
 ( function ( wp ) {
 	const { createElement: h, useState, useEffect, useRef, Fragment } = wp.element;
 	const { __, sprintf } = wp.i18n;
@@ -71,6 +71,6 @@
 			note && h( Notice, { kind: note.kind }, note.text ) );
 	}
 
-	const Tools = () => h( Fragment, null, h( Index ), h( Transfer ), window.rustseoAdmin.canEditFiles && h( Htaccess ) );
+	const Tools = () => h( Fragment, null, h( window.RustSEO.Importer, { boxed: true } ), h( Index ), h( Transfer ), window.rustseoAdmin.canEditFiles && h( Htaccess ) );
 	window.RustSEO.registerView( { id: 'tools', label: __( 'Tools', 'rustseo' ), order: 90, render: Tools } );
 } )( window.wp );

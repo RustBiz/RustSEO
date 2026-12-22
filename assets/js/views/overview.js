@@ -18,6 +18,15 @@
 	}
 	const cfg = window.rustseoAdmin;
 
+	/** Shown until setup is finished or put aside. */
+	function SetupPrompt() {
+		const [ hide, setHide ] = wp.element.useState( cfg.setupDone );
+		if ( hide || ! cfg.canManage ) { return null; }
+		const skip = () => { window.RustSEO.ui.api( '/setup', {} ).then( () => { cfg.setupDone = true; setHide( true ); } ); };
+		return h( 'section', { className: 'rseo-box' }, h( 'h3', null, __( 'Finish setting up', 'rustseo' ) ), h( 'p', { className: 'rseo-help' }, __( 'Four short steps: your site, your old SEO data, sharing and add-ons.', 'rustseo' ) ),
+			h( 'p', { className: 'rseo-actions' }, h( 'a', { className: 'rseo-btn is-main', href: '#/setup' }, __( 'Set up', 'rustseo' ) ), h( 'button', { type: 'button', className: 'rseo-btn', onClick: skip }, __( 'Don’t show this again', 'rustseo' ) ) ) );
+	}
+
 	function Overview() {
 		const [ data, error, reload ] = useApi( '/overview' );
 		if ( error ) { return h( Notice, { kind: 'poor' }, error ); }
@@ -34,6 +43,7 @@
 			[ c.notfound, __( 'broken addresses logged', 'rustseo' ), '#/redirects/404' ],
 		];
 		return h( wp.element.Fragment, null,
+			h( SetupPrompt ),
 			h( 'h2', { className: 'rseo-lead' }, todo.length ? sprintf( _n( '%d thing to fix', '%d things to fix', todo.length, 'rustseo' ), todo.length ) : __( 'The basics are all in place.', 'rustseo' ) ),
 			todo.length > 0 && h( 'ul', { className: 'rseo-checks' }, todo.map( ( t, i ) => h( 'li', { key: i, className: t.status === 'bad' ? 'poor' : 'ok' }, h( 'span', null, t.text ), t.link && h( 'a', { className: 'rseo-btn', href: t.link }, t.action ) ) ) ),
 			h( Scores, { data, onDone: reload } ),

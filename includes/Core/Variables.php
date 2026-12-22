@@ -33,6 +33,11 @@ final class Variables {
 		'page'             => 'Page number, on page 2 and up',
 	);
 
+	/** Every tag with its name. Add-ons add theirs with the filter. */
+	public static function labels() {
+		return apply_filters( 'rustseo_variable_labels', self::LABELS );
+	}
+
 	/** @param array $context 'post' => WP_Post, 'term' => WP_Term, 'user' => WP_User, 'archive' => string, 'page' => int. */
 	public static function replace( $template, array $context = array() ) {
 		$template = (string) $template;

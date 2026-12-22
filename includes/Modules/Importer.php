@@ -1,0 +1,527 @@
+<?php
+namespace RustSEO\Modules;
+
+use RustSEO\Core\{Fields, Module, Settings, Variables};
+
+defined( 'ABSPATH' ) || exit;
+
+/**
+ * Brings data over from other SEO plugins, and moves settings between sites.
+ *
+ * Importing never deletes or changes the other plugin's data, and never
+ * overwrites something already filled in here, so it is safe to run twice.
+ *
+ * To support another plugin: add it to sources() and, if it stores posts as
+ * ordinary meta, add its key map to META. That is usually all it takes.
+ */
+class Importer extends Module {
+
+	const BATCH = 100;
+
+	/** Which plugin this run reads from. */
+	private $source = '';
+
+	/** plugin => [ our field => their meta key ] */
+	const META = array(
+		'yoast'    => array(
+			'title'          => '_yoast_wpseo_title',
+			'description'    => '_yoast_wpseo_metadesc',
+			'canonical'      => '_yoast_wpseo_canonical',
+			'og_title'       => '_yoast_wpseo_opengraph-title',
+			'og_description' => '_yoast_wpseo_opengraph-description',
+			'og_image'       => '_yoast_wpseo_opengraph-image',
+			'x_title'        => '_yoast_wpseo_twitter-title',
+			'x_description'  => '_yoast_wpseo_twitter-description',
+			'x_image'        => '_yoast_wpseo_twitter-image',
+			'cornerstone'    => '_yoast_wpseo_is_cornerstone',
+			'crumb'          => '_yoast_wpseo_bctitle',
+			'nofollow'       => '_yoast_wpseo_meta-robots-nofollow',
+			'robots'         => '_yoast_wpseo_meta-robots-adv',
+			'schema_page'    => '_yoast_wpseo_schema_page_type',
+			'schema_article' => '_yoast_wpseo_schema_article_type',
+		),
+		'rankmath' => array(
+			'title'          => 'rank_math_title',
+			'description'    => 'rank_math_description',
+			'focus'          => 'rank_math_focus_keyword',
+			'canonical'      => 'rank_math_canonical_url',
+			'og_title'       => 'rank_math_facebook_title',
+			'og_description' => 'rank_math_facebook_description',
+			'og_image'       => 'rank_math_facebook_image',
+			'x_title'        => 'rank_math_twitter_title',
+			'x_description'  => 'rank_math_twitter_description',
+			'x_image'        => 'rank_math_twitter_image',
+			'crumb'          => 'rank_math_breadcrumb_title',
+		),
+		'seopress' => array(
+			'title'          => '_seopress_titles_title',
+			'description'    => '_seopress_titles_desc',
+			'focus'          => '_seopress_analysis_target_kw',
+			'canonical'      => '_seopress_robots_canonical',
+			'og_title'       => '_seopress_social_fb_title',
+			'og_description' => '_seopress_social_fb_desc',
+			'og_image'       => '_seopress_social_fb_img',
+			'x_title'        => '_seopress_social_twitter_title',
+			'x_description'  => '_seopress_social_twitter_desc',
+			'x_image'        => '_seopress_social_twitter_img',
+			'primary_term'   => '_seopress_robots_primary_cat',
+		),
+	);
+
+	/** Their template tags => ours. Works for %%tag%%, %tag% and #tag styles. */
+	const TAGS = array(
+		'title'             => 'title',
+		'post_title'        => 'title',
+		'sitename'          => 'sitename',
+		'sitetitle'         => 'sitename',
+		'site_title'        => 'sitename',
+		'sitedesc'          => 'tagline',
+		'tagline'           => 'tagline',
+		'sep'               => 'sep',
+		'separator_sa'      => 'sep',
+		'page'              => 'page',
+		'excerpt'           => 'excerpt',
+		'excerpt_only'      => 'excerpt',
+		'post_excerpt'      => 'excerpt',
+		'category'          => 'category',
+		'primary_category'  => 'category',
+		'categories'        => 'category',
+		'post_category'     => 'category',
+		'taxonomy_title'    => 'term',
+		'tag'               => 'tag',
+		'tags'              => 'tag',
+		'name'              => 'author',
+		'post_author'       => 'author',
+		'author_name'       => 'author',
+		'date'              => 'date',
+		'post_date'         => 'date',
+		'modified'          => 'modified',
+		'currentyear'       => 'year',
+		'current_year'      => 'year',
+		'focuskw'           => 'focus',
+		'focus_keyword'     => 'focus',
+		'parent_title'      => 'parent',
+		'term_title'        => 'term',
+		'term'              => 'term',
+		'_category_title'   => 'term',
+		'category_title'    => 'term',
+		'term_description'  => 'term_description',
+		'category_description' => 'term_description',
+		'pt_plural'         => 'archive',
+		'pt_single'         => 'archive',
+		'searchphrase'      => 'search',
+		'search_query'      => 'search',
+		'search_term'       => 'search',
+		'blog_title'        => 'sitename',
+		'site_description'  => 'tagline',
+		'page_number'       => 'page',
+		'post_excerpt_only' => 'excerpt',
+		'post_modified_date' => 'modified',
+		'taxonomy_description' => 'term_description',
+		'archive_title'     => 'archive',
+		'wc_price'          => 'price',
+		'wc_sku'            => 'sku',
+		'wc_brand'          => 'brand',
+	);
+
+	/** Plugins with data on this site, as key => [ name, posts ]. */
+	private function sources() {
+		global $wpdb;
+		$found = array();
+		$names = array( 'yoast' => array( 'Yoast SEO', '_yoast_wpseo_' ), 'rankmath' => array( 'Rank Math', 'rank_math_' ), 'seopress' => array( 'SEOPress', '_seopress_' ) );
+		foreach ( $names as $key => $info ) {
+			$count = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT( DISTINCT post_id ) FROM $wpdb->postmeta WHERE meta_key LIKE %s", $wpdb->esc_like( $info[1] ) . '%' ) );
+			if ( $count || ( 'yoast' === $key && get_option( 'wpseo_titles' ) ) ) {
+				$found[ $key ] = array( 'name' => $info[0], 'count' => $count );
+			}
+		}
+		if ( $this->has_table( 'aioseo_posts' ) ) {
+			$found['aioseo'] = array( 'name' => 'All in One SEO', 'count' => (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->prefix}aioseo_posts" ) );
+		}
+		if ( $this->has_table( 'redirection_items' ) ) {
+			$found['redirection'] = array( 'name' => 'Redirection', 'count' => (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->prefix}redirection_items" ), 'unit' => 'redirects' );
+		}
+		return $found;
+	}
+
+	private function has_table( $name ) {
+		global $wpdb;
+		return (bool) $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $wpdb->prefix . $name ) ) );
+	}
+
+	public function routes() {
+		$this->route( '/import', 'GET', fn() => array( 'sources' => (object) $this->sources() ) );
+		$this->route( '/import', 'POST', array( $this, 'run' ) );
+	}
+
+	/** One batch. The first call also brings over settings, terms and redirects. */
+	public function run( $request ) {
+		$source = sanitize_key( (string) $request['source'] );
+		$after  = (int) $request['after']; // Last post id handled, so paging survives changes.
+		if ( ! isset( $this->sources()[ $source ] ) ) {
+			return new \WP_Error( 'rseo_source', __( 'Nothing to import from there.', 'rustseo' ), array( 'status' => 400 ) );
+		}
+		$this->source = $source;
+		$redirects    = 0;
+		if ( ! $after ) {
+			$redirects = $this->redirects( $source );
+			if ( 'yoast' === $source ) {
+				$this->yoast_settings();
+				$this->yoast_terms();
+			} elseif ( 'rankmath' === $source ) {
+				$this->rankmath_settings();
+				$this->rankmath_terms();
+			} elseif ( 'aioseo' === $source ) {
+				$this->aioseo_settings();
+			} elseif ( 'seopress' === $source ) {
+				$this->seopress_settings();
+				$this->seopress_terms();
+			}
+		}
+		if ( 'redirection' === $source ) {
+			return array( 'done' => true, 'posts' => 0, 'redirects' => $redirects );
+		}
+		$ids = 'aioseo' === $source ? $this->aioseo_posts( $after ) : $this->meta_posts( $source, $after );
+		return array( 'done' => count( $ids ) < self::BATCH, 'after' => $ids ? max( $ids ) : $after, 'posts' => count( $ids ), 'redirects' => $redirects );
+	}
+
+	/** How each plugin writes a tag. Theirs only, so a "#date" hashtag in Yoast text stays as it is. */
+	const TAG_STYLE = array(
+		'yoast'    => '/%%([a-z_-]+)%%/i',
+		'seopress' => '/%%([a-z_-]+)%%/i',
+		'rankmath' => '/%([a-z_]+)(?:\([^)]*\))?%/i',
+		'aioseo'   => '/#([a-z_]+)/i',
+	);
+
+	/** Turn another plugin's template tags into ours. Unknown ones are dropped, except in AIOSEO's style, which looks like a hashtag. */
+	private function tags( $text ) {
+		$style = self::TAG_STYLE[ $this->source ] ?? '';
+		return ! $style ? (string) $text : preg_replace_callback(
+			$style,
+			fn( $m ) => isset( self::TAGS[ $m[1] ] ) ? '%%' . self::TAGS[ $m[1] ] . '%%' : ( 'aioseo' === $this->source ? $m[0] : '' ),
+			(string) $text
+		);
+	}
+
+	/** Save only what is still empty here. */
+	private function fill( $kind, $id, $values ) {
+		$new = array();
+		foreach ( $values as $field => $value ) {
+			if ( null !== $value && '' !== $value && '' === Fields::get( $kind, $id, $field ) ) {
+				$text_fields   = array( 'title', 'description', 'og_title', 'og_description', 'x_title', 'x_description' );
+				$new[ $field ] = in_array( $field, $text_fields, true ) ? $this->tags( $value ) : $value;
+			}
+		}
+		if ( $new ) {
+			Fields::save( $kind, $id, $new, true );
+		}
+	}
+
+	/* ---------- Posts ---------- */
+
+	private function meta_posts( $source, $after ) {
+		global $wpdb;
+		$prefix = array( 'yoast' => '_yoast_wpseo_', 'rankmath' => 'rank_math_', 'seopress' => '_seopress_' )[ $source ];
+		$ids    = array_map( 'intval', $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT post_id FROM $wpdb->postmeta WHERE meta_key LIKE %s AND post_id > %d ORDER BY post_id ASC LIMIT %d", $wpdb->esc_like( $prefix ) . '%', $after, self::BATCH ) ) );
+		update_meta_cache( 'post', $ids );
+		foreach ( $ids as $id ) {
+			$get    = static fn( $key ) => get_post_meta( $id, $key, true );
+			$values = array_map( $get, self::META[ $source ] );
+
+			if ( 'yoast' === $source ) {
+				$focus = array( $get( '_yoast_wpseo_focuskw' ) );
+				foreach ( (array) json_decode( (string) $get( '_yoast_wpseo_focuskeywords' ), true ) as $extra ) {
+					$focus[] = $extra['keyword'] ?? '';
+				}
+				$values['focus']        = self::phrases( $focus );
+				$values['primary_term'] = $get( '_yoast_wpseo_primary_' . Variables::main_taxonomy( (string) get_post_type( $id ) ) );
+				$values['noindex'] = array( '1' => '1', '2' => '0' )[ (string) $get( '_yoast_wpseo_meta-robots-noindex' ) ] ?? '';
+			} elseif ( 'rankmath' === $source ) {
+				$values += $this->rankmath_robots( $get( 'rank_math_robots' ) );
+				$values['primary_term'] = $get( 'rank_math_primary_' . Variables::main_taxonomy( (string) get_post_type( $id ) ) );
+				$values['cornerstone'] = 'on' === $get( 'rank_math_pillar_content' ) ? '1' : '';
+			} elseif ( 'seopress' === $source ) {
+				$values['noindex']  = 'yes' === $get( '_seopress_robots_index' ) ? '1' : '';
+				$values['nofollow'] = 'yes' === $get( '_seopress_robots_follow' ) ? '1' : '';
+				$values['robots']   = implode( ',', array_filter( array( 'yes' === $get( '_seopress_robots_snippet' ) ? 'nosnippet' : '', 'yes' === $get( '_seopress_robots_imageindex' ) ? 'noimageindex' : '' ) ) );
+			}
+			$this->fill( 'post', $id, $values );
+		}
+		return $ids;
+	}
+
+	/** Keyphrases as our comma list, each once. */
+	private static function phrases( $list ) {
+		$list = array_filter( array_map( static fn( $p ) => trim( str_replace( ',', ' ', is_scalar( $p ) ? (string) $p : '' ) ), $list ) );
+		return implode( ', ', array_slice( array_unique( $list ), 0, Keyphrases::MAX ) );
+	}
+
+	private function rankmath_robots( $robots ) {
+		$robots = (array) $robots;
+		return array(
+			'noindex'  => in_array( 'noindex', $robots, true ) ? '1' : '',
+			'nofollow' => in_array( 'nofollow', $robots, true ) ? '1' : '',
+			'robots'   => implode( ',', array_intersect( $robots, array( 'noarchive', 'nosnippet', 'noimageindex' ) ) ),
+		);
+	}
+
+	private function aioseo_posts( $after ) {
+		global $wpdb;
+		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT * FROM {$wpdb->prefix}aioseo_posts WHERE post_id > %d ORDER BY post_id ASC LIMIT %d", $after, self::BATCH ), ARRAY_A );
+		foreach ( $rows as $row ) {
+			// Newer versions use their own columns; older ones a single JSON value.
+			$keys  = json_decode( (string) ( $row['keyphrases'] ?? '' ), true );
+			$more  = json_decode( (string) ( $row['additional_keywords'] ?? '' ), true );
+			$focus = array( ( $row['focus_keyword'] ?? '' ) ?: ( $keys['focus']['keyphrase'] ?? '' ) );
+			foreach ( array_merge( (array) $more, (array) ( $keys['additional'] ?? array() ) ) as $extra ) {
+				$focus[] = is_array( $extra ) ? ( $extra['keyphrase'] ?? $extra['keyword'] ?? '' ) : $extra;
+			}
+			$primary = json_decode( (string) ( $row['primary_term'] ?? '' ), true );
+			$own = empty( $row['robots_default'] );
+			$this->fill(
+				'post',
+				(int) $row['post_id'],
+				array(
+					'title'          => $row['title'] ?? '',
+					'description'    => $row['description'] ?? '',
+					'focus'          => self::phrases( $focus ),
+					'primary_term'   => $primary[ Variables::main_taxonomy( (string) get_post_type( $row['post_id'] ) ) ] ?? '',
+					'robots'         => $own ? implode( ',', array_filter( array( empty( $row['robots_noarchive'] ) ? '' : 'noarchive', empty( $row['robots_nosnippet'] ) ? '' : 'nosnippet', empty( $row['robots_noimageindex'] ) ? '' : 'noimageindex' ) ) ) : '',
+					'canonical'      => $row['canonical_url'] ?? '',
+					'og_title'       => $row['og_title'] ?? '',
+					'og_description' => $row['og_description'] ?? '',
+					'og_image'       => $row['og_image_custom_url'] ?? '',
+					'x_title'        => $row['twitter_title'] ?? '',
+					'x_description'  => $row['twitter_description'] ?? '',
+					'x_image'        => $row['twitter_image_custom_url'] ?? '',
+					'cornerstone'    => ! empty( $row['pillar_content'] ) ? '1' : '',
+					'noindex'        => $own && ! empty( $row['robots_noindex'] ) ? '1' : '',
+					'nofollow'       => $own && ! empty( $row['robots_nofollow'] ) ? '1' : '',
+				)
+			);
+		}
+		return array_map( 'intval', wp_list_pluck( $rows, 'post_id' ) );
+	}
+
+	/* ---------- Terms and settings ---------- */
+
+	private function yoast_terms() {
+		foreach ( (array) get_option( 'wpseo_taxonomy_meta', array() ) as $terms ) {
+			foreach ( (array) $terms as $id => $data ) {
+				$data = (array) $data;
+				$this->fill(
+					'term',
+					(int) $id,
+					array(
+						'title'          => $data['wpseo_title'] ?? '',
+						'description'    => $data['wpseo_desc'] ?? '',
+						'focus'          => $data['wpseo_focuskw'] ?? '',
+						'canonical'      => $data['wpseo_canonical'] ?? '',
+						'crumb'          => $data['wpseo_bctitle'] ?? '',
+						'og_title'       => $data['wpseo_opengraph-title'] ?? '',
+						'og_description' => $data['wpseo_opengraph-description'] ?? '',
+						'og_image'       => $data['wpseo_opengraph-image'] ?? '',
+						'x_title'        => $data['wpseo_twitter-title'] ?? '',
+						'x_description'  => $data['wpseo_twitter-description'] ?? '',
+						'x_image'        => $data['wpseo_twitter-image'] ?? '',
+						'cornerstone'    => $data['wpseo_is_cornerstone'] ?? '',
+						'noindex'        => array( 'noindex' => '1', 'index' => '0' )[ $data['wpseo_noindex'] ?? '' ] ?? '',
+					)
+				);
+			}
+		}
+	}
+
+	private function rankmath_terms() {
+		global $wpdb;
+		foreach ( $wpdb->get_col( "SELECT DISTINCT term_id FROM $wpdb->termmeta WHERE meta_key LIKE 'rank\_math\_%'" ) as $id ) {
+			$get    = static fn( $key ) => get_term_meta( $id, $key, true );
+			$values = array_map( $get, self::META['rankmath'] );
+			$this->fill( 'term', (int) $id, $values + $this->rankmath_robots( $get( 'rank_math_robots' ) ) );
+		}
+	}
+
+	/** Yoast's title templates and site identity. Only fills settings still at their default. */
+	private function yoast_settings() {
+		$titles = (array) get_option( 'wpseo_titles', array() );
+		$social = (array) get_option( 'wpseo_social', array() );
+		$seps   = array( 'sc-dash' => '-', 'sc-ndash' => '–', 'sc-mdash' => '—', 'sc-middot' => '·', 'sc-bull' => '•', 'sc-pipe' => '|', 'sc-raquo' => '»' );
+		$input  = array(
+			'separator'        => $seps[ $titles['separator'] ?? '' ] ?? '',
+			'home_title'       => $titles['title-home-wpseo'] ?? '',
+			'home_desc'        => $titles['metadesc-home-wpseo'] ?? '',
+			'author_title'     => $titles['title-author-wpseo'] ?? '',
+			'org_type'         => 'person' === ( $titles['company_or_person'] ?? '' ) ? 'person' : '',
+			'org_name'         => $titles['company_name'] ?? '',
+			'org_logo'         => $titles['company_logo'] ?? '',
+			'og_image'         => $social['og_default_image'] ?? '',
+			'social_facebook'  => $social['facebook_site'] ?? '',
+			'social_x'         => $social['twitter_site'] ?? '',
+			'social_instagram' => $social['instagram_url'] ?? '',
+			'social_linkedin'  => $social['linkedin_url'] ?? '',
+			'social_youtube'   => $social['youtube_url'] ?? '',
+			'verify_google'    => get_option( 'wpseo', array() )['googleverify'] ?? '',
+			'verify_bing'      => get_option( 'wpseo', array() )['msverify'] ?? '',
+		);
+		foreach ( Settings::fields() as $id => $field ) {
+			if ( preg_match( '/^(pt|tax)_(.+)_(title|desc|noindex)$/', $id, $m ) ) {
+				$their        = array( 'title' => 'title-', 'desc' => 'metadesc-', 'noindex' => 'noindex-' )[ $m[3] ] . ( 'tax' === $m[1] ? 'tax-' : '' ) . $m[2];
+				$input[ $id ] = $titles[ $their ] ?? '';
+			}
+		}
+		$this->fill_settings( $input );
+	}
+
+	/** Save settings that are still at their default here. */
+	private function fill_settings( $input ) {
+		$fields = Settings::fields();
+		$new    = array();
+		foreach ( array_filter( $input ) as $id => $value ) {
+			$field = $fields[ $id ] ?? null;
+			if ( $field && Settings::get( $id ) === ( $field['default'] ?? ( 'toggle' === $field['type'] ? false : '' ) ) ) {
+				$new[ $id ] = 'template' === $field['type'] ? $this->tags( $value ) : $value;
+			}
+		}
+		if ( $new ) {
+			Settings::update( $new );
+		}
+	}
+
+	private function rankmath_settings() {
+		$t     = (array) get_option( 'rank-math-options-titles', array() );
+		$g     = (array) get_option( 'rank-math-options-general', array() );
+		$input = array(
+			'separator'       => $t['title_separator'] ?? '',
+			'home_title'      => $t['homepage_title'] ?? '',
+			'home_desc'       => $t['homepage_description'] ?? '',
+			'author_title'    => $t['author_archive_title'] ?? '',
+			'org_type'        => 'person' === ( $t['knowledgegraph_type'] ?? '' ) ? 'person' : '',
+			'org_name'        => $t['knowledgegraph_name'] ?? '',
+			'org_logo'        => $t['knowledgegraph_logo'] ?? '',
+			'og_image'        => $t['open_graph_image'] ?? '',
+			'social_facebook' => $t['social_url_facebook'] ?? '',
+			'social_x'        => $t['twitter_author_names'] ?? '',
+			'verify_google'   => $g['google_verify'] ?? '',
+			'verify_bing'     => $g['bing_verify'] ?? '',
+		);
+		foreach ( array_keys( Settings::fields() ) as $id ) {
+			if ( preg_match( '/^(pt|tax)_(.+)_(title|desc|noindex)$/', $id, $m ) ) {
+				$key          = "{$m[1]}_{$m[2]}_";
+				$input[ $id ] = match ( $m[3] ) {
+					'title'   => $t[ $key . 'title' ] ?? '',
+					'desc'    => $t[ $key . 'description' ] ?? '',
+					'noindex' => 'on' === ( $t[ $key . 'custom_robots' ] ?? '' ) && in_array( 'noindex', (array) ( $t[ $key . 'robots' ] ?? array() ), true ),
+				};
+			}
+		}
+		$this->fill_settings( $input );
+	}
+
+	private function aioseo_settings() {
+		$options = json_decode( (string) get_option( 'aioseo_options', '' ), true );
+		$dynamic = json_decode( (string) get_option( 'aioseo_options_dynamic', '' ), true );
+		$global  = $options['searchAppearance']['global'] ?? array();
+		$plain   = static fn( $v ) => html_entity_decode( (string) $v, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+		$input   = array(
+			'separator'     => $plain( $global['separator'] ?? '' ),
+			'home_title'    => $plain( $global['siteTitle'] ?? '' ),
+			'home_desc'     => $plain( $global['metaDescription'] ?? '' ),
+			'org_type'      => 'person' === ( $global['schema']['siteRepresents'] ?? '' ) ? 'person' : '',
+			'org_name'      => str_starts_with( $global['schema']['organizationName'] ?? '#', '#' ) ? '' : $global['schema']['organizationName'],
+			'org_logo'      => $global['schema']['organizationLogo'] ?? '',
+			'verify_google' => $options['webmasterTools']['google'] ?? '',
+			'verify_bing'   => $options['webmasterTools']['bing'] ?? '',
+		);
+		foreach ( array( 'postTypes' => 'pt', 'taxonomies' => 'tax' ) as $theirs => $ours ) {
+			foreach ( (array) ( $dynamic['searchAppearance'][ $theirs ] ?? array() ) as $name => $set ) {
+				$input[ "{$ours}_{$name}_title" ]   = $plain( $set['title'] ?? '' );
+				$input[ "{$ours}_{$name}_desc" ]    = $plain( $set['metaDescription'] ?? '' );
+				$input[ "{$ours}_{$name}_noindex" ] = isset( $set['show'] ) && ! $set['show'];
+			}
+		}
+		$this->fill_settings( $input );
+	}
+
+	private function seopress_settings() {
+		$t     = (array) get_option( 'seopress_titles_option_name', array() );
+		$s     = (array) get_option( 'seopress_social_option_name', array() );
+		$input = array(
+			'separator'        => $t['seopress_titles_sep'] ?? '',
+			'home_title'       => $t['seopress_titles_home_site_title'] ?? '',
+			'home_desc'        => $t['seopress_titles_home_site_desc'] ?? '',
+			'org_type'         => 'Person' === ( $s['seopress_social_knowledge_type'] ?? '' ) ? 'person' : '',
+			'org_name'         => $s['seopress_social_knowledge_name'] ?? '',
+			'org_logo'         => $s['seopress_social_knowledge_img'] ?? '',
+			'social_facebook'  => $s['seopress_social_accounts_facebook'] ?? '',
+			'social_x'         => $s['seopress_social_accounts_twitter'] ?? '',
+			'social_instagram' => $s['seopress_social_accounts_instagram'] ?? '',
+			'social_linkedin'  => $s['seopress_social_accounts_linkedin'] ?? '',
+			'social_youtube'   => $s['seopress_social_accounts_youtube'] ?? '',
+		);
+		foreach ( array( 'single' => 'pt', 'tax' => 'tax' ) as $theirs => $ours ) {
+			foreach ( (array) ( $t[ "seopress_titles_{$theirs}_titles" ] ?? array() ) as $name => $set ) {
+				$input[ "{$ours}_{$name}_title" ]   = $set['title'] ?? '';
+				$input[ "{$ours}_{$name}_desc" ]    = $set['description'] ?? '';
+				$input[ "{$ours}_{$name}_noindex" ] = ! empty( $set['noindex'] );
+			}
+		}
+		$this->fill_settings( $input );
+	}
+
+	private function seopress_terms() {
+		global $wpdb;
+		foreach ( $wpdb->get_col( "SELECT DISTINCT term_id FROM $wpdb->termmeta WHERE meta_key LIKE '\_seopress\_%'" ) as $id ) {
+			$get               = static fn( $key ) => get_term_meta( $id, $key, true );
+			$values            = array_map( $get, self::META['seopress'] );
+			$values['noindex'] = 'yes' === $get( '_seopress_robots_index' ) ? '1' : '';
+			unset( $values['primary_term'] );
+			$this->fill( 'term', (int) $id, $values );
+		}
+	}
+
+	/* ---------- Redirects ---------- */
+
+	private function redirects( $source ) {
+		global $wpdb;
+		$list = array();
+		if ( 'yoast' === $source ) {
+			foreach ( (array) get_option( 'wpseo-premium-redirects-base', array() ) as $r ) {
+				if ( is_array( $r ) ) {
+					$list[] = array( $r['origin'] ?? '', $r['url'] ?? '', $r['type'] ?? 301, 'regex' === ( $r['format'] ?? '' ) );
+				}
+			}
+		} elseif ( 'rankmath' === $source && $this->has_table( 'rank_math_redirections' ) ) {
+			foreach ( $wpdb->get_results( "SELECT sources, url_to, header_code FROM {$wpdb->prefix}rank_math_redirections WHERE status = 'active'" ) as $r ) {
+				foreach ( (array) maybe_unserialize( $r->sources ) as $s ) {
+					$how = $s['comparison'] ?? 'exact';
+					if ( in_array( $how, array( 'exact', 'regex' ), true ) ) {
+						$list[] = array( $s['pattern'] ?? '', $r->url_to, $r->header_code, 'regex' === $how );
+					} else {
+						$quoted = preg_quote( ltrim( $s['pattern'] ?? '', '/' ), '~' );
+						$list[] = array( array( 'start' => "^/$quoted", 'end' => "$quoted/?$", 'contains' => $quoted )[ $how ] ?? $quoted, $r->url_to, $r->header_code, true );
+					}
+				}
+			}
+		} elseif ( 'redirection' === $source ) {
+			foreach ( $wpdb->get_results( "SELECT url, action_data, action_code, action_type, regex FROM {$wpdb->prefix}redirection_items WHERE status = 'enabled' AND match_type = 'url' AND action_type IN ( 'url', 'error' )" ) as $r ) {
+				$list[] = array( $r->url, $r->action_data, $r->action_code, (bool) $r->regex );
+			}
+		}
+		if ( 'seopress' === $source ) {
+			// Their redirect manager keeps each old address as the title of a hidden post.
+			$rows = $wpdb->get_results( "SELECT p.ID, p.post_type, p.post_title, v.meta_value AS target FROM $wpdb->posts p JOIN $wpdb->postmeta e ON e.post_id = p.ID AND e.meta_key = '_seopress_redirections_enabled' AND e.meta_value = 'yes' LEFT JOIN $wpdb->postmeta v ON v.post_id = p.ID AND v.meta_key = '_seopress_redirections_value' WHERE p.post_status = 'publish'" );
+			foreach ( $rows as $row ) {
+				$list[] = array( 'seopress_404' === $row->post_type ? '/' . ltrim( $row->post_title, '/' ) : (string) get_permalink( $row->ID ), (string) $row->target, get_post_meta( $row->ID, '_seopress_redirections_type', true ) ?: 301, 'yes' === get_post_meta( $row->ID, '_seopress_redirections_enabled_regex', true ) );
+			}
+		}
+		$patterns = array_flip( Redirects::patterns() );
+		$count    = 0;
+		foreach ( $list as $r ) {
+			if ( $r[3] ? isset( $patterns[ $r[0] ] ) : (bool) Redirects::match( Redirects::normalize( $r[0] ) ) ) {
+				continue; // Already handled here.
+			}
+			$count += is_wp_error( Redirects::save( array( 'source' => $r[0], 'target' => $r[1], 'code' => (int) $r[2], 'is_regex' => $r[3] ) ) ) ? 0 : 1;
+		}
+		return $count;
+	}
+}

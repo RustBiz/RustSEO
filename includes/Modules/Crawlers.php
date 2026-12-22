@@ -40,6 +40,15 @@ class Crawlers extends Module {
 		return $output;
 	}
 
+	private static function robots_note() {
+		if ( trim( (string) wp_parse_url( home_url(), PHP_URL_PATH ), '/' ) ) {
+			return __( 'This site is in a subfolder. Crawlers only read robots.txt at the top of a domain, so these rules and the AI crawler ones have no effect there unless you copy them to that file yourself.', 'rustseo' );
+		}
+		return file_exists( ABSPATH . 'robots.txt' )
+			? __( 'There is a real robots.txt file in your site folder. It replaces everything on this screen until you delete it.', 'rustseo' )
+			: __( 'Your sitemap is added for you.', 'rustseo' );
+	}
+
 	/** Crawlers the site owner chose to turn away. */
 	private static function blocked() {
 		return array_merge( Settings::get( 'block_ai_training' ) ? self::AI_TRAINING : array(), Settings::get( 'block_ai_search' ) ? self::AI_SEARCH : array() );
@@ -80,9 +89,7 @@ class Crawlers extends Module {
 			array(
 				'tab'    => 'crawlers',
 				'title'  => __( 'robots.txt', 'rustseo' ),
-				'desc'   => file_exists( ABSPATH . 'robots.txt' )
-					? __( 'There is a real robots.txt file in your site folder. It replaces everything on this screen until you delete it.', 'rustseo' )
-					: __( 'Your sitemap is added for you.', 'rustseo' ),
+				'desc'   => self::robots_note(),
 				'fields' => array(
 					array( 'id' => 'robots_custom', 'type' => 'textarea', 'mono' => true, 'label' => __( 'Extra rules', 'rustseo' ) ),
 				),

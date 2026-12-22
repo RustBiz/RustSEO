@@ -1,7 +1,7 @@
 <?php
 namespace RustSEO\Modules;
 
-use RustSEO\Core\{Context, Fields, Module, Plugin};
+use RustSEO\Core\{Context, Fields, Module, Plugin, Source};
 
 defined( 'ABSPATH' ) || exit;
 
@@ -100,7 +100,7 @@ class Content extends Module {
 		);
 		$rows  = array();
 		foreach ( $query->posts as $post ) {
-			Links::index( $post );
+			Links::index( $post, Source::html( $post ) );
 			Keyphrases::sync( $post->ID );
 			$rows[] = array( 'id' => $post->ID ) + self::paper( $post );
 		}
@@ -115,7 +115,7 @@ class Content extends Module {
 			'description' => $ctx->replace( $ctx->field( 'description' ) ),
 			'heading'     => $ctx->name(),
 			'slug'        => urldecode( $post->post_name ),
-			'content'     => has_blocks( $post ) ? $post->post_content : wpautop( $post->post_content ),
+			'content'     => Source::html( $post ),
 			'focus'       => $ctx->field( 'focus' ),
 			'cornerstone' => '1' === $ctx->field( 'cornerstone' ),
 			'home'        => home_url(),

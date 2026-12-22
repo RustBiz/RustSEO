@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       RustSEO
  * Description:       Fast, complete SEO: titles, schema, sitemaps, share cards, breadcrumbs, redirects, internal links and live content checks. Every feature included. No upsells, no ads, no tracking.
- * Version:           0.3.0
+ * Version:           1.0.0
  * Requires at least: 6.5
  * Requires PHP:      8.2
  * Author:            RustBiz
@@ -32,6 +32,8 @@
  *   Repository.php   Reads, stores and resolves rows.
  *   Watcher.php      Drops rows when something they depend on changes.
  * includes/Modules/  One file per feature.
+ * includes/Addons/     Optional features, loaded only when switched on.
+ * includes/Integrations/  Elementor and ACF.
  * includes/Schema/     Schema, one class per piece. Types.php lists the things a
  *                      page can be about (events, recipes...): add new ones there.
  * assets/js/         No build step: plain JS on WordPress's bundled React.
@@ -39,6 +41,7 @@
  *   audit.js         Scores every page, using analysis.js.
  *   ui.js            Shared components (previews, fields, dialogs).
  *   editor.js        The SEO panel for posts and terms.
+ *   importer.js      Brings data over from other SEO plugins.
  *   blocks.js        FAQ and How-to blocks.
  *   admin.js         Admin app shell and view registry.
  *   views/*.js       One file per admin screen.
@@ -46,6 +49,8 @@
  * TO ADD A FEATURE: create includes/Modules/MyThing.php extending Module, then
  * add 'MyThing' to Plugin::MODULES (or use the `rustseo_modules` filter from
  * another plugin).
+ * TO ADD AN ADD-ON: the same in includes/Addons/, plus Plugin::ADDONS and a line in
+ * Modules/Addons.php.
  * TO ADD A SCREEN: create assets/js/views/mything.js that calls
  * RustSEO.registerView(), then add 'mything' to Admin::VIEWS.
  * TO ADD A CONTENT CHECK: append to a list in analysis.js. See its header.
@@ -57,7 +62,7 @@
 
 defined( 'ABSPATH' ) || exit;
 
-define( 'RUSTSEO_VERSION', '0.3.0' );
+define( 'RUSTSEO_VERSION', '1.0.0' );
 define( 'RUSTSEO_FILE', __FILE__ );
 define( 'RUSTSEO_DIR', plugin_dir_path( __FILE__ ) );
 define( 'RUSTSEO_URL', plugin_dir_url( __FILE__ ) );

@@ -232,3 +232,9 @@
 	.rseo-checks li > span { flex: 1 1 70%; }
 }
 @media (prefers-reduced-motion: reduce) { .rseo * { transition: none !important; } }
+
+/* ---------- Setup and locations ---------- */
+.rseo-setup { max-width: 600px; }
+.rseo-hours > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0; }
+.rseo-hours > div > span { width: 96px; }
+.rseo-hours input { min-height: 36px; border: 1px solid #8a929a; border-radius: 5px; }

@@ -33,11 +33,7 @@ class Sitemaps extends Module {
 	}
 
 	public function expire() {
-		static $done = false;
-		if ( ! $done ) {
-			$done = true;
-			update_option( 'rustseo_sitemap_v', time() . wp_rand( 100, 999 ), true );
-		}
+		update_option( 'rustseo_sitemap_v', time() . wp_rand( 1000, 9999 ), true );
 	}
 
 	public function serve() {
@@ -96,7 +92,8 @@ class Sitemaps extends Module {
 		return array_filter( array_keys( Plugin::taxonomies() ), static fn( $t ) => ! Settings::get( "tax_{$t}_noindex" ) && ! in_array( $t, (array) Settings::get( 'sitemap_skip' ), true ) );
 	}
 
-	private static function header( $root ) {
+	/** Start of any sitemap file. Add-ons use it too. */
+	public static function header( $root ) {
 		return '<?xml version="1.0" encoding="UTF-8"?>' . "\n" . '<?xml-stylesheet type="text/xsl" href="' . esc_url( home_url( '/rustseo-sitemap.xsl' ) ) . '"?>' . "\n" . $root . "\n";
 	}
 
@@ -152,7 +149,9 @@ class Sitemaps extends Module {
 		}
 		$ids = $wpdb->get_col( "SELECT p.ID $where ORDER BY p.post_modified_gmt DESC, p.ID DESC" . $wpdb->prepare( ' LIMIT %d OFFSET %d', $per_page, ( $page - 1 ) * $per_page ) );
 		// phpcs:enable
-		return $ids ? get_posts( array( 'post_type' => $type, 'post__in' => $ids, 'orderby' => 'post__in', 'posts_per_page' => -1, 'post_status' => 'publish', 'ignore_sticky_posts' => true, 'suppress_filters' => false ) ) : array();
+		// Load them in one go and keep our order. Ordering a thousand ids in SQL is slow, and SQLite refuses.
+		_prime_post_caches( $ids, true, true );
+		return array_values( array_filter( array_map( 'get_post', $ids ) ) );
 	}
 
 	private function urlset( $name, $page ) {
@@ -184,7 +183,8 @@ class Sitemaps extends Module {
 		}
 		$rows = apply_filters( 'rustseo_sitemap_urls', $rows, $name, $page );
 		if ( ! $rows ) {
-			return '';
+			/** Add-ons return whole sitemaps of their own here, such as news-sitemap.xml. */
+			return (string) apply_filters( 'rustseo_sitemap_xml', '', $name, $page );
 		}
 		$xml = self::header( '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">' );
 		foreach ( $rows as $row ) {

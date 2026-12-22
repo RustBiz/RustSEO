@@ -59,7 +59,7 @@ final class Settings {
 	private static function empty_value( $type ) {
 		return match ( $type ) {
 			'toggle'          => false,
-			'checks', 'hours', 'posts' => array(),
+			'checks', 'posts', 'locations' => array(),
 			'number'          => 0,
 			default           => '',
 		};
@@ -70,6 +70,11 @@ final class Settings {
 			self::$values = (array) get_option( self::OPTION, array() );
 		}
 		return self::$values;
+	}
+
+	/** The stored value, or null. Safe before init, when defaults can't be worked out yet. */
+	public static function raw( $id ) {
+		return self::stored()[ $id ] ?? null;
 	}
 
 	public static function get( $id ) {
@@ -120,19 +125,31 @@ final class Settings {
 				return esc_url_raw( (string) $value );
 			case 'textarea':
 				return sanitize_textarea_field( (string) $value );
-			case 'hours':
-				$clean = array();
-				foreach ( array( 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday' ) as $day ) {
-					$row   = is_array( $value ) ? ( $value[ $day ] ?? array() ) : array();
-					$open  = (string) ( $row['open'] ?? '' );
-					$close = (string) ( $row['close'] ?? '' );
-					if ( preg_match( '/^\d\d:\d\d$/', $open ) && preg_match( '/^\d\d:\d\d$/', $close ) ) {
-						$clean[ $day ] = compact( 'open', 'close' );
-					}
-				}
-				return $clean;
+			case 'locations':
+				$clean = array_map( static fn( $place ) => self::location( (array) $place, $field['options'] ), array_slice( array_values( (array) $value ), 0, 500 ) );
+				return array_values( array_filter( $clean, static fn( $p ) => '' !== $p['name'] . $p['street'] . $p['city'] ) );
 			default:
 				return Text::line( $value );
 		}
+	}
+
+	/** One location for the Local SEO add-on, always with every key. */
+	private static function location( $place, $types ) {
+		$text = static fn( $key ) => Text::line( is_scalar( $place[ $key ] ?? '' ) ? $place[ $key ] ?? '' : '' );
+		$out  = array( 'type' => isset( $types[ $place['type'] ?? '' ] ) ? $place['type'] : 'LocalBusiness', 'page' => absint( $place['page'] ?? 0 ), 'hours' => array() );
+		foreach ( array( 'name', 'street', 'city', 'region', 'zip', 'country', 'phone', 'email', 'price' ) as $key ) {
+			$out[ $key ] = $text( $key );
+		}
+		foreach ( array( 'lat' => 90, 'lng' => 180 ) as $key => $max ) {
+			$out[ $key ] = is_numeric( $text( $key ) ) && abs( (float) $text( $key ) ) <= $max ? $text( $key ) : '';
+		}
+		foreach ( array( 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday' ) as $day ) {
+			$open  = (string) ( $place['hours'][ $day ]['open'] ?? '' );
+			$close = (string) ( $place['hours'][ $day ]['close'] ?? '' );
+			if ( preg_match( '/^([01]\d|2[0-3]):[0-5]\d$/', $open ) && preg_match( '/^([01]\d|2[0-3]):[0-5]\d$/', $close ) ) {
+				$out['hours'][ $day ] = compact( 'open', 'close' );
+			}
+		}
+		return $out;
 	}
 }

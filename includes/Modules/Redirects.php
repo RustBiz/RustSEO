@@ -65,7 +65,8 @@ class Redirects extends Module {
 			}
 		}
 		foreach ( $rows as $row ) {
-			if ( $row->is_regex && @preg_match( self::pattern( $row->source ), $path, $m ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors -- validated on save.
+			// Other plugins match without the leading slash, so imported patterns may expect that.
+			if ( $row->is_regex && ( @preg_match( self::pattern( $row->source ), $path, $m ) || @preg_match( self::pattern( $row->source ), ltrim( $path, '/' ), $m ) ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors -- validated on save.
 				$target = preg_replace_callback( '/\$(\d)/', static fn( $g ) => $m[ (int) $g[1] ] ?? '', $row->target );
 				// "//evil.com" would leave the site; one slash keeps it local.
 				$target = preg_replace( '#^/[/\\\\]+#', '/', $target );
@@ -73,6 +74,12 @@ class Redirects extends Module {
 			}
 		}
 		return null;
+	}
+
+	/** Sources of every pattern rule. */
+	public static function patterns() {
+		global $wpdb;
+		return $wpdb->get_col( 'SELECT source FROM ' . Database::table( 'redirects' ) . ' WHERE is_regex = 1' ); // phpcs:ignore WordPress.DB
 	}
 
 	private static function pattern( $source ) {

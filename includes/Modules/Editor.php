@@ -1,7 +1,7 @@
 <?php
 namespace RustSEO\Modules;
 
-use RustSEO\Core\{Context, Fields, Module, Plugin, Settings, Variables};
+use RustSEO\Core\{Context, Fields, Module, Plugin, Settings, Source, Variables};
 
 use RustSEO\Schema\Types;
 
@@ -39,7 +39,7 @@ class Editor extends Module {
 	/** What the panel needs to preview and score this item. */
 	private static function data( Context $ctx, $kind, $id, $mode ) {
 		$vars = array();
-		foreach ( Variables::LABELS as $tag => $label ) {
+		foreach ( Variables::labels() as $tag => $label ) {
 			$vars[ $tag ] = $ctx->replace( '%%' . $tag . '%%' );
 		}
 		$vars['sep'] = Variables::sep();
@@ -73,6 +73,8 @@ class Editor extends Module {
 			'fallback'   => Settings::get( 'og_image' ),
 			'xCard'      => Settings::get( 'x_card' ),
 			'mainTax'    => $tax_object ? array( 'name' => $tax, 'rest' => $tax_object->rest_base ?: $tax, 'label' => $tax_object->labels->singular_name ) : null,
+			'extra'      => 'post' === $kind ? Source::extra( $ctx->object ) : '',
+			'moreTags'   => array_diff_key( Variables::labels(), Variables::LABELS ),
 			'checks'     => array( 'readability' => (bool) Settings::get( 'check_readability' ), 'inclusive' => (bool) Settings::get( 'check_inclusive' ) ),
 			'conflict'   => Plugin::conflict(),
 		);

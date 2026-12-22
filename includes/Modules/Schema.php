@@ -51,7 +51,10 @@ class Schema extends Module {
 			return 'None';
 		}
 		$own = $ctx->field( 'schema_article' );
-		return isset( self::ARTICLE_TYPES[ $own ] ) ? $own : ( Settings::get( 'pt_' . $ctx->object->post_type . '_schema_article' ) ?: 'None' );
+		if ( isset( self::ARTICLE_TYPES[ $own ] ) ) {
+			return $own;
+		}
+		return apply_filters( 'rustseo_article_type', Settings::get( 'pt_' . $ctx->object->post_type . '_schema_article' ) ?: 'None', $ctx->object );
 	}
 
 	public static function page_type( Context $ctx ) {
