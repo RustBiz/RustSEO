@@ -14,7 +14,8 @@ defined( 'ABSPATH' ) || exit;
  */
 class KeepDate extends Module {
 
-	private $keep = false;
+	/** Post being saved through REST with the choice on, or 0. */
+	private $keep = 0;
 
 	public function hooks() {
 		add_action( 'rest_api_init', function () {
@@ -26,7 +27,7 @@ class KeepDate extends Module {
 	}
 
 	public function from_rest( $post, $request ) {
-		$this->keep = '1' === (string) ( $request['rustseo']['keep_date'] ?? '' );
+		$this->keep = '1' === (string) ( $request['rustseo']['keep_date'] ?? '' ) ? (int) ( $post->ID ?? 0 ) : 0;
 		return $post;
 	}
 
@@ -41,11 +42,11 @@ class KeepDate extends Module {
 
 	public function apply( $data, $given ) {
 		$id   = (int) ( $given['ID'] ?? 0 );
-		$post = $id && ( $this->keep || $this->from_form( $id ) ) ? get_post( $id ) : null;
+		$post = $id && ( $this->keep === $id || $this->from_form( $id ) ) ? get_post( $id ) : null;
 		if ( $post && 'publish' === $post->post_status && 'publish' === $data['post_status'] && $post->post_type === $data['post_type'] ) {
 			$data['post_modified']     = $post->post_modified;
 			$data['post_modified_gmt'] = $post->post_modified_gmt;
-			$this->keep                = false;
+			$this->keep                = 0;
 		}
 		return $data;
 	}

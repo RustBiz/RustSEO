@@ -4,7 +4,7 @@ Tags: seo, sitemap, schema, redirects, open graph
 Requires at least: 6.5
 Tested up to: 7.3
 Requires PHP: 8.3
-Stable tag: 1.1.0
+Stable tag: 1.1.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -53,6 +53,14 @@ Install RustSEO while the old one is still active, import under RustSEO > Tools,
 No. To remove everything, add define( 'RUSTSEO_DELETE_DATA', true ); to wp-config.php before you delete the plugin.
 
 == Changelog ==
+
+= 1.1.1 =
+* Fixed: after importing from All in One SEO, pages could show "#post_content" as their description. If you imported with an earlier version, clear that text under Settings, Search results.
+* Fixed: with category addresses shortened, a category named "category" redirected forever, one named "feed" replaced the site's feed, and names in non-Latin scripts were not found. Addresses used by WordPress, by other content types and by published pages are now left alone.
+* Fixed: spam search blocking also refused searches in wp-admin.
+* Fixed: an author's page could stay hidden after a post was handed to them.
+* The importer now keeps custom field and taxonomy tags from Rank Math, SEOPress and All in One SEO.
+* Shortened category rules repair themselves if another plugin removes them, and uninstalling clears temporary data too.
 
 = 1.1.0 =
 * Needs PHP 8.3 or later. Tested on 8.3 and 8.6.

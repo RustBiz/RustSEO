@@ -28,6 +28,7 @@ final class Watcher {
 		add_action( 'save_post_wp_block', array( Repository::class, 'expire_all' ), 10, 0 );
 		// Whether an author has published anything decides if their page is shown.
 		add_action( 'transition_post_status', static fn( $new, $old, $post ) => $new === $old || Repository::forget( 'user', $post->post_author ), 10, 3 );
+		add_action( 'deleted_post', static fn( $id, $post ) => Repository::forget( 'user', $post->post_author ), 10, 2 );
 		add_action( 'post_updated', array( self::class, 'post_updated' ), 10, 3 );
 		foreach ( array( 'edited_term', 'delete_term', 'profile_update', 'deleted_user', 'rustseo_settings_saved' ) as $hook ) {
 			add_action( $hook, array( Repository::class, 'expire_all' ), 10, 0 );
@@ -47,6 +48,10 @@ final class Watcher {
 
 	/** A parent's name and address appear in its children's breadcrumbs. */
 	public static function post_updated( $id, $after, $before ) {
+		if ( $after->post_author !== $before->post_author ) {
+			Repository::forget( 'user', $after->post_author );
+			Repository::forget( 'user', $before->post_author );
+		}
 		$changed = $after->post_title !== $before->post_title || $after->post_name !== $before->post_name || $after->post_parent !== $before->post_parent;
 		if ( $changed && ( is_post_type_hierarchical( $after->post_type ) || (int) get_option( 'page_for_posts' ) === $id ) ) {
 			Repository::expire_all();

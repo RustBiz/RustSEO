@@ -132,6 +132,38 @@ class Importer extends Module {
 		'wc_price'          => 'price',
 		'wc_sku'            => 'sku',
 		'wc_brand'          => 'brand',
+		'post_content'      => 'excerpt',
+		'seo_description'   => 'excerpt',
+		'seo_title'         => 'title',
+		'archive_date'      => 'archive',
+		'author_first_name' => 'author', // Beside a last name, which is dropped, this still reads right.
+		'author_nickname'   => 'author',
+		'target_keyword'    => 'focus',
+		'keywords'          => 'focus',
+		'search_keywords'   => 'search',
+		'current_pagination' => 'page',
+		'tag_title'         => 'term',
+		'post_tag'          => 'tags',
+		'cpt_plural'        => 'types',
+		'org_name'          => 'sitename',
+		'_category_description' => 'term_description',
+		'wc_get_price'      => 'price',
+		'wc_single_price'   => 'price',
+		'wc_single_cat'     => 'category',
+		'wc_single_tag'     => 'tag',
+		'wc_shortdesc'      => 'excerpt',
+		'wc_single_short_desc' => 'excerpt',
+	);
+
+	/** AIOSEO tags we have no match for. Listed so that they can be told from real #hashtags. */
+	const AIOSEO_ONLY = array( 'alt_tag', 'attachment_caption', 'attachment_description', 'author_last_name', 'author_link', 'author_link_alt', 'author_url', 'blog_link', 'category_link', 'category_link_alt', 'custom_field', 'description', 'event_end_date', 'event_start_date', 'featured_image', 'featured_image_url', 'permalink', 'post_date_w3c', 'post_day', 'post_link', 'post_link_alt', 'post_modified_date_w3c', 'post_month', 'post_year', 'site_link', 'site_link_alt', 'tax_name', 'tax_parent_name' );
+
+	/** Tags that name a custom field or a taxonomy: style => pattern with "kind" and "key". */
+	const TAGS_WITH_KEY = array(
+		'yoast'    => '/^(?<kind>cf|ct)_(?!desc_)(?<key>[\w-]+)$/',
+		'seopress' => '/^_(?<kind>cf|ct)_(?<key>[\w-]+)$/',
+		'rankmath' => '/^(?<kind>customfield|customterm)\((?<key>[\w-]+)\)$/',
+		'aioseo'   => '/^(?<kind>custom_field|tax_name)-(?<key>[\w-]+)$/',
 	);
 
 	/** Where a plugin means something else by the same tag. Yoast lists every category; the others give one. */
@@ -202,9 +234,9 @@ class Importer extends Module {
 	/** How each plugin writes a tag. Theirs only, so a "#date" hashtag in Yoast text stays as it is. */
 	const TAG_STYLE = array(
 		'yoast'    => '/%%([\w-]+)%%/i',
-		'seopress' => '/%%([a-z_-]+)%%/i',
-		'rankmath' => '/%([a-z_]+)(?:\([^)]*\))?%/i',
-		'aioseo'   => '/#([a-z_]+)/i',
+		'seopress' => '/%%([\w-]+)%%/i',
+		'rankmath' => '/%([a-z_]+(?:\([^)]*\))?)%/i',
+		'aioseo'   => '/#((?:custom_field|tax_name)-[\w-]+|[a-z_]+)/i',
 	);
 
 	/** Turn another plugin's template tags into ours. Unknown ones are dropped, except in AIOSEO's style, which looks like a hashtag. */
@@ -217,11 +249,14 @@ class Importer extends Module {
 				if ( isset( $map[ $m[1] ] ) ) {
 					return '%%' . $map[ $m[1] ] . '%%';
 				}
-				// Yoast: %%cf_color%% is a custom field, %%ct_genre%% a taxonomy.
-				if ( 'yoast' === $this->source && preg_match( '/^(cf|ct)_(?!desc_)([\w-]+)$/', $m[1], $x ) ) {
-					return 'cf' === $x[1] ? "%%field:$x[2]%%" : "%%terms:$x[2]%%";
+				if ( preg_match( self::TAGS_WITH_KEY[ $this->source ], $m[1], $x ) ) {
+					return ( in_array( $x['kind'], array( 'ct', 'customterm', 'tax_name' ), true ) ? '%%terms:' : '%%field:' ) . $x['key'] . '%%';
 				}
-				return 'aioseo' === $this->source ? $m[0] : '';
+				$name = strtok( $m[1], '(' ); // Rank Math: %date(F Y)%.
+				if ( isset( $map[ $name ] ) ) {
+					return '%%' . $map[ $name ] . '%%';
+				}
+				return 'aioseo' === $this->source && ! in_array( $m[1], self::AIOSEO_ONLY, true ) ? $m[0] : '';
 			},
 			(string) $text
 		);

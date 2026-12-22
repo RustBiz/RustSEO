@@ -28,6 +28,7 @@ foreach ( is_multisite() ? get_sites( array( 'fields' => 'ids', 'number' => 0 ) 
 	foreach ( array( 'rustseo', 'rustseo_db', 'rustseo_sitemap_v', 'rustseo_removed', 'rustseo_index_v', 'rustseo_index_t', 'rustseo_setup_done', 'rustseo_htaccess_backup', 'rustseo_category_paths' ) as $rustseo_option ) {
 		delete_option( $rustseo_option );
 	}
+	$wpdb->query( "DELETE FROM $wpdb->options WHERE option_name LIKE '\_transient\_rustseo\_%' OR option_name LIKE '\_transient\_timeout\_rustseo\_%'" ); // phpcs:ignore WordPress.DB
 	\RustSEO\Core\Roles::uninstall();
 	if ( $rustseo_site ) {
 		restore_current_blog();

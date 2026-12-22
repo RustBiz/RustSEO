@@ -41,7 +41,8 @@ class Cleanup extends Module {
 	 */
 	public function refuse_spam_search( $wp ) {
 		$search = $wp->query_vars['s'] ?? '';
-		if ( ! is_string( $search ) || '' === $search || ! Settings::get( 'clean_search' ) ) {
+		// The post lists in wp-admin come through here too, and there people do search for addresses.
+		if ( is_admin() || ! empty( $wp->query_vars['rest_route'] ) || ! is_string( $search ) || '' === $search || ! Settings::get( 'clean_search' ) ) {
 			return;
 		}
 		$search = rawurldecode( wp_unslash( $search ) );

@@ -7,7 +7,8 @@
  * WARNING: this adds and deletes content and settings. Never point it at a real
  * site. It refuses to run unless the site address is localhost.
  * The site must be running at its home address, with RustSEO active and
- * "Post name" permalinks.
+ * "Post name" permalinks. For a multisite network, name its address or it will
+ * stop at once: TEST_HOST=localhost:8073 php tests/run.php /path
  *
  * TO ADD A TEST: call test( 'what should be true', condition ) in a section
  * below, or add a new section. fetch() loads a page the way a visitor would.
@@ -16,7 +17,7 @@ if ( PHP_SAPI !== 'cli' ) {
 	exit;
 }
 $root = rtrim( $argv[1] ?? '', '/' );
-$_SERVER['HTTP_HOST'] = 'localhost';
+$_SERVER['HTTP_HOST'] = getenv( 'TEST_HOST' ) ?: 'localhost';
 require $root . '/wp-load.php';
 libxml_use_internal_errors( true );
 if ( ! in_array( wp_parse_url( home_url(), PHP_URL_HOST ), array( 'localhost', '127.0.0.1' ), true ) ) {
@@ -450,7 +451,7 @@ update_post_meta( $m, 'rank_math_robots', array( 'noindex', 'nosnippet' ) );
 $meta( $m, array( 'rank_math_title' => '%title% %sep% %sitename% %customfield(x)%', 'rank_math_focus_keyword' => 'a, b', 'rank_math_pillar_content' => 'on', 'rank_math_primary_category' => (string) $hens ) );
 $run( 'rankmath' );
 $got = $get( $m );
-test( 'Rank Math', '%%title%% %%sep%% %%sitename%%' === $got['title'] && 'a, b' === $got['focus'] && '1' === $got['noindex'] && 'nosnippet' === $got['robots'] && '1' === $got['cornerstone'] && (string) $hens === $got['primary_term'], $got );
+test( 'Rank Math', '%%title%% %%sep%% %%sitename%% %%field:x%%' === $got['title'] && 'a, b' === $got['focus'] && '1' === $got['noindex'] && 'nosnippet' === $got['robots'] && '1' === $got['cornerstone'] && (string) $hens === $got['primary_term'], $got );
 
 $a4 = $new( 'From AI for SEO' );
 $meta( $a4, array( 'ai4seo_active_metadata' => wp_json_encode( array( 'focus-keyphrase' => 'red hens', 'meta-title' => 'Made title', 'meta-description' => '100% made', 'facebook-title' => 'FB' ) ) ) );
@@ -669,6 +670,39 @@ test( 'short category address works', 200 === fetch( "/animals/$bird/" )->code &
 test( 'the long one redirects', home_url( "/animals/$bird/" ) === fetch( "/category/animals/$bird/" )->location && str_ends_with( fetch( "/category/animals/$bird/" . '?a=b' )->location, "/animals/$bird/" . '?a=b' ), fetch( "/category/animals/$bird/" )->location );
 test( 'its feed too', str_ends_with( fetch( '/category/animals/feed/' )->location, '/animals/feed/' ) && 200 === fetch( '/animals/feed/' )->code, fetch( '/category/animals/feed/' )->location );
 test( 'a page with the same address wins', str_contains( fetch( "/$spot/" )->body, 'About us.' ) && str_contains( get_term_link( $spot, 'category' ), "/category/$spot" ), get_term_link( $spot, 'category' ) );
+$odd = array();
+foreach ( array( 'category', 'feed', '2026', 'page', '東京' ) as $name ) {
+	$odd[ $name ] = wp_insert_term( $name, 'category' )['term_id'];
+}
+fresh();
+fetch( '/' );
+fresh();
+$long = static fn( $name ) => str_contains( get_term_link( (int) $odd[ $name ], 'category' ), '/category/' );
+test( 'addresses WordPress needs are left alone', $long( 'category' ) && $long( 'feed' ) && $long( '2026' ) && $long( 'page' ) && ! $long( '東京' ) );
+test( 'no category redirects to itself', 200 === fetch( get_term_link( (int) $odd['category'], 'category' ) )->code && str_contains( fetch( '/feed/' )->body, '<rss' ) );
+$tokyo = get_term_link( (int) $odd['東京'], 'category' );
+test( 'names in any script work', 200 === fetch( $tokyo )->code && 200 === fetch( preg_replace_callback( '/%[0-9a-f]{2}/', static fn( $m ) => strtoupper( $m[0] ), $tokyo ) )->code, $tokyo );
+$rules = array_filter( get_option( 'rewrite_rules' ), static fn( $q ) => ! str_starts_with( $q, 'index.php?category_name=$matches[1]' ) );
+delete_transient( 'rustseo_rules_repaired' );
+update_option( 'rewrite_rules', $rules );
+fetch( '/' );
+test( 'lost rules come back by themselves', 200 === fetch( $tokyo )->code );
+$draft = wp_insert_post( array( 'post_type' => 'page', 'post_title' => 'Animals', 'post_name' => 'animals', 'post_status' => 'draft' ) );
+fresh();
+test( 'a draft does not take an address', ! str_contains( get_term_link( 'animals', 'category' ), '/category/' ) );
+wp_publish_post( $draft );
+fresh();
+test( 'a published page does', str_contains( get_term_link( 'animals', 'category' ), '/category/' ) );
+wp_trash_post( $draft );
+fresh();
+test( 'and gives it back', ! str_contains( get_term_link( 'animals', 'category' ), '/category/' ) );
+wp_delete_post( $draft, true );
+foreach ( $odd as $id ) {
+	wp_delete_term( $id, 'category' );
+}
+fresh();
+fetch( '/' );
+fresh();
 test( 'the sitemap follows', str_contains( fetch( '/category-sitemap.xml' )->body, home_url( '/animals/' ) ) );
 Settings::update( array( 'category_base_off' => false ) );
 fresh();
@@ -682,6 +716,16 @@ section( 'Tidying and people' );
 Settings::update( array( 'clean_search' => true, 'date_off' => true ) );
 fresh();
 test( 'spam searches are refused', 404 === fetch( '/?s=' . rawurlencode( 'buy【www.spam.test】' ) )->code && 200 === fetch( '/?s=brown+hens' )->code && 200 === fetch( '/?s=' . rawurlencode( 'café 2:30 "eggs"' ) )->code );
+$cookie = static function () {
+	$until = time() + 600;
+	$token = WP_Session_Tokens::get_instance( 1 )->create( $until );
+	return array( 'Cookie: ' . LOGGED_IN_COOKIE . '=' . wp_generate_auth_cookie( 1, $until, 'logged_in', $token ) . '; ' . AUTH_COOKIE . '=' . wp_generate_auth_cookie( 1, $until, 'auth', $token ) );
+};
+$ch = curl_init( admin_url( 'edit.php?s=' . rawurlencode( 'https://nothing.example/' ) ) );
+curl_setopt_array( $ch, array( CURLOPT_RETURNTRANSFER => true, CURLOPT_PROXY => '', CURLOPT_HTTPHEADER => $cookie() ) );
+curl_exec( $ch ); // The first visit after activation goes to the welcome screen.
+$list = (string) curl_exec( $ch );
+test( 'but searching in wp-admin still works', str_contains( $list, 'nothing.example' ) && str_contains( $list, 'no-items' ), substr( wp_strip_all_tags( $list ), 0, 200 ) );
 test( 'date archives can be turned off', home_url( '/' ) === fetch( '/' . wp_date( 'Y' ) . '/' )->location );
 test( 'feeds are not for listing', str_contains( strtolower( fetch( '/feed/' )->headers ), 'x-robots-tag: noindex' ) );
 Settings::update( array( 'author_off' => true ) );
@@ -696,6 +740,12 @@ $site  = array_values( array_filter( $graph, static fn( $n ) => 'WebSite' === $n
 test( 'organization facts and policies', 50 === ( $org['numberOfEmployees']['maxValue'] ?? 0 ) && get_permalink( $parent ) === ( $org['ethicsPolicy'] ?? '' ) && 'TJF' === $site['alternateName'], $org );
 test( 'policies nobody chose are left out', ! isset( $org['correctionsPolicy'] ) );
 test( 'an author with nothing published is hidden', true === RustSEO\Indexables\Repository::get( RustSEO\Core\Context::make( 'author', get_userdata( $quiet ) ) )['robots']['noindex'] );
+$given = wp_insert_post( array( 'post_title' => 'Given away', 'post_status' => 'publish', 'post_author' => 1 ) );
+wp_update_post( array( 'ID' => $given, 'post_author' => $quiet ) );
+$shown = static fn() => ! RustSEO\Indexables\Repository::get( RustSEO\Core\Context::make( 'author', get_userdata( $quiet ) ) )['robots']['noindex'];
+test( 'until a post is theirs', $shown() );
+wp_delete_post( $given, true );
+test( 'and again when it is gone', ! $shown() );
 wp_delete_user( $quiet );
 
 section( 'Sitemaps and links' );
@@ -751,6 +801,17 @@ delete_option( 'rustseo' );
 Repository::expire_all();
 fresh();
 
+section( 'Every template tag of other plugins' );
+$tags = static function ( $source, $text ) {
+	$importer = new RustSEO\Modules\Importer();
+	( new ReflectionProperty( $importer, 'source' ) )->setValue( $importer, $source );
+	return ( new ReflectionMethod( $importer, 'tags' ) )->invoke( $importer, $text );
+};
+test( 'AIOSEO', '%%excerpt%% %%field:color%% %%terms:genre%%  #1 #eggs' === $tags( 'aioseo', '#post_content #custom_field-color #tax_name-genre #author_url #1 #eggs' ), $tags( 'aioseo', '#post_content #custom_field-color #tax_name-genre #author_url #1 #eggs' ) );
+test( 'Rank Math', '%%field:color%% %%terms:genre%% %%date%%  100%' === $tags( 'rankmath', '%customfield(color)% %customterm(genre)% %date(F Y)% %count(comments)% 100%' ), $tags( 'rankmath', '%customfield(color)% %customterm(genre)% %date(F Y)% %count(comments)% 100%' ) );
+test( 'SEOPress', '%%field:my_key2%% %%terms:genre%% %%excerpt%% ' === $tags( 'seopress', '%%_cf_my_key2%% %%_ct_genre%% %%post_content%% %%siteurl%%' ), $tags( 'seopress', '%%_cf_my_key2%% %%_ct_genre%% %%post_content%% %%siteurl%%' ) );
+test( 'Yoast', '%%field:x%% %%categories%% ' === $tags( 'yoast', '%%cf_x%% %%category%% %%ct_desc_x%%' ) );
+
 section( 'Hostile input' );
 $bad   = '"><script>alert(1)</script>';
 $names = array( 'title', 'description', 'og_title', 'og_image', 'x_title', 'canonical', 'crumb', 'focus' );
@@ -803,7 +864,7 @@ if ( in_array( '--uninstall', $argv, true ) ) {
 	define( 'WP_UNINSTALL_PLUGIN', 'rustseo/rustseo.php' );
 	define( 'RUSTSEO_DELETE_DATA', true );
 	include dirname( __DIR__ ) . '/uninstall.php';
-	$left = (int) $wpdb->get_var( "SELECT COUNT(*) FROM $wpdb->postmeta WHERE meta_key LIKE '%rustseo%'" ) + (int) $wpdb->get_var( "SELECT COUNT(*) FROM $wpdb->termmeta WHERE meta_key LIKE '%rustseo%'" ) + (int) $wpdb->get_var( "SELECT COUNT(*) FROM $wpdb->options WHERE option_name LIKE 'rustseo%'" ) + count( $wpdb->get_col( "SHOW TABLES LIKE '%rustseo%'" ) );
+	$left = (int) $wpdb->get_var( "SELECT COUNT(*) FROM $wpdb->postmeta WHERE meta_key LIKE '%rustseo%'" ) + (int) $wpdb->get_var( "SELECT COUNT(*) FROM $wpdb->termmeta WHERE meta_key LIKE '%rustseo%'" ) + (int) $wpdb->get_var( "SELECT COUNT(*) FROM $wpdb->options WHERE option_name LIKE '%rustseo%'" ) + count( $wpdb->get_col( "SHOW TABLES LIKE '%rustseo%'" ) );
 	test( 'uninstalling removes everything', 0 === $left && ! get_role( 'rustseo_manager' ), $left );
 	echo "uninstall: " . ( $left ? 'FAILED' : 'clean' ) . "\n";
 }
