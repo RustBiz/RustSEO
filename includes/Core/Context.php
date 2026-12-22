@@ -20,6 +20,9 @@ final class Context {
 	/** @var \WP_Post|\WP_Term|\WP_User|\WP_Post_Type|null */
 	public $object = null;
 
+	/** The address asks for several terms at once, like /category/hens,ducks/. */
+	public $mixed = false;
+
 	public static function current() {
 		if ( null === self::$current ) {
 			$ctx       = new self();
@@ -66,6 +69,7 @@ final class Context {
 		} elseif ( ( is_category() || is_tag() || is_tax() ) && $object instanceof \WP_Term ) {
 			$this->kind   = 'term';
 			$this->object = $object;
+			$this->mixed  = count( $GLOBALS['wp_query']->tax_query->queried_terms[ $object->taxonomy ]['terms'] ?? array() ) > 1;
 		} elseif ( is_author() ) {
 			$this->kind   = 'author';
 			$this->object = $object instanceof \WP_User ? $object : get_userdata( (int) get_query_var( 'author' ) );
@@ -121,6 +125,8 @@ final class Context {
 			$args['term'] = $this->object;
 		} elseif ( 'author' === $this->kind && $this->object ) {
 			$args['user'] = $this->object;
+		} elseif ( 'archive' === $this->kind && $this->object ) {
+			$args['type'] = $this->object->name;
 		}
 		return Variables::replace( $template, $args );
 	}
@@ -176,6 +182,10 @@ final class Context {
 		if ( 'post' === $this->kind && 'publish' !== $this->object->post_status && 'inherit' !== $this->object->post_status ) {
 			return true;
 		}
+		// Endless combinations of terms, and authors who have published nothing, are not worth a search result.
+		if ( $this->mixed || ( 'author' === $this->kind && $this->object && ! (int) count_user_posts( $this->object->ID, array_keys( Plugin::post_types() ), true ) ) ) {
+			return true;
+		}
 		$own = $this->field( 'noindex' );
 		return '' !== $own ? '1' === $own : (bool) $this->setting( 'noindex' );
 	}
@@ -191,6 +201,7 @@ final class Context {
 			'date'    => is_day()
 				? get_day_link( get_query_var( 'year' ), get_query_var( 'monthnum' ), get_query_var( 'day' ) )
 				: ( is_month() ? get_month_link( get_query_var( 'year' ), get_query_var( 'monthnum' ) ) : get_year_link( get_query_var( 'year' ) ) ),
+			'search'  => get_search_link(),
 			default   => '',
 		};
 		return is_string( $url ) ? $url : '';
@@ -208,7 +219,8 @@ final class Context {
 			$url = get_option( 'permalink_structure' )
 				? user_trailingslashit( trailingslashit( $url ) . $GLOBALS['wp_rewrite']->pagination_base . '/' . $paged, 'paged' )
 				: add_query_arg( 'paged', $paged, $url );
-		} elseif ( $url && $page > 1 && 'post' === $this->kind ) {
+		} elseif ( $url && $page > 1 && 'post' === $this->kind && $page <= 1 + substr_count( $this->object->post_content, '<!--nextpage-->' ) ) {
+			// WordPress answers any page number, so /post/99/ falls back to the post itself.
 			$url = (string) wp_get_canonical_url( $this->object );
 		}
 		return apply_filters( 'rustseo_canonical', $url, $this );
@@ -229,8 +241,21 @@ final class Context {
 				return self::image_data( $m[1] );
 			}
 		}
+		if ( 'home' === $this->kind && Settings::get( 'home_og_image' ) ) {
+			return self::image_data( Settings::get( 'home_og_image' ) );
+		}
 		$default = Settings::get( 'og_image' );
-		return $default ? self::image_data( $default ) : null;
+		if ( $default ) {
+			return self::image_data( $default );
+		}
+		// "404" means no picture rather than a grey silhouette for authors without one.
+		if ( 'author' === $this->kind && $this->object && get_option( 'show_avatars' ) ) {
+			$avatar = get_avatar_data( $this->object->ID, array( 'size' => 500, 'default' => '404' ) );
+			if ( $avatar['found_avatar'] && $avatar['url'] ) {
+				return array( 'url' => $avatar['url'], 'width' => 500, 'height' => 500, 'alt' => $this->object->display_name, 'type' => '' );
+			}
+		}
+		return null;
 	}
 
 	/** @param int|string $image Attachment id or URL. */
@@ -248,13 +273,14 @@ final class Context {
 		}
 		$src = $id ? wp_get_attachment_image_src( $id, 'full' ) : null;
 		if ( ! $src ) {
-			return is_string( $image ) && ! ctype_digit( $image ) ? array( 'url' => $image, 'width' => 0, 'height' => 0, 'alt' => '' ) : null;
+			return is_string( $image ) && ! ctype_digit( $image ) ? array( 'url' => $image, 'width' => 0, 'height' => 0, 'alt' => '', 'type' => (string) wp_check_filetype( (string) wp_parse_url( $image, PHP_URL_PATH ) )['type'] ) : null;
 		}
 		return array(
 			'url'    => $src[0],
 			'width'  => (int) $src[1],
 			'height' => (int) $src[2],
 			'alt'    => (string) get_post_meta( $id, '_wp_attachment_image_alt', true ),
+			'type'   => (string) wp_check_filetype( (string) wp_parse_url( $src[0], PHP_URL_PATH ) )['type'],
 		);
 	}
 }

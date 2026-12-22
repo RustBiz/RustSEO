@@ -26,6 +26,8 @@ final class Watcher {
 		add_action( 'rustseo_scores_saved', array( Repository::class, 'refresh_scores' ), 10, 2 );
 		// Synced patterns can hold FAQ and How-to blocks used on many pages.
 		add_action( 'save_post_wp_block', array( Repository::class, 'expire_all' ), 10, 0 );
+		// Whether an author has published anything decides if their page is shown.
+		add_action( 'transition_post_status', static fn( $new, $old, $post ) => $new === $old || Repository::forget( 'user', $post->post_author ), 10, 3 );
 		add_action( 'post_updated', array( self::class, 'post_updated' ), 10, 3 );
 		foreach ( array( 'edited_term', 'delete_term', 'profile_update', 'deleted_user', 'rustseo_settings_saved' ) as $hook ) {
 			add_action( $hook, array( Repository::class, 'expire_all' ), 10, 0 );

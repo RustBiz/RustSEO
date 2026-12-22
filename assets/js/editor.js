@@ -29,7 +29,7 @@
 	Object.assign( TAGS, cfg.moreTags );
 
 	const plain = ( html ) => {
-		const doc = new DOMParser().parseFromString( String( html || '' ).replace( /<!--[\s\S]*?-->/g, '' ).replace( /<(h[1-6]|figcaption|script|style)\b[\s\S]*?<\/\1>/gi, ' ' ).replace( /<\/(p|li|div)>|<br\s*\/?>/gi, ' $&' ).replace( /\[\/?[a-z][\w-]*(?:\s[^\]]*)?\]/gi, ' ' ), 'text/html' );
+		const doc = new DOMParser().parseFromString( String( html || '' ).replace( /<!--[\s\S]*?-->/g, '' ).replace( /<(h[1-6]|figcaption|script|style)\b[\s\S]*?<\/\1>/gi, ' ' ).replace( /<\/(p|li|div)>|<br\s*\/?>/gi, ' $&' ).replace( /\[\/?[a-z][\w-]*(?:\s+[\w-]+\s*=[^\]]*)?\s*\/?\]/gi, ' ' ), 'text/html' );
 		return doc.body.textContent.replace( /\s+/g, ' ' ).trim();
 	};
 
@@ -138,6 +138,7 @@
 		const usual = cfg.defaults.noindex ? __( 'Usual setting (hidden)', 'rustseo' ) : __( 'Usual setting (shown)', 'rustseo' );
 		const isPost = cfg.kind === 'post';
 		return h( wp.element.Fragment, null,
+			isPost && cfg.published && h( Toggle, { label: __( 'Keep the current “updated” date', 'rustseo' ), help: __( 'For small fixes. Applies to your next save only.', 'rustseo' ), checked: fields.keep_date === '1', onChange: ( v ) => set( 'keep_date', v ? '1' : '' ) } ),
 			isPost && live.terms && live.terms.length > 1 && h( Select, { label: cfg.mainTax.label + ': ' + __( 'main one for breadcrumbs', 'rustseo' ), value: fields.primary_term, onChange: ( v ) => set( 'primary_term', v ), options: { '': __( 'Automatic', 'rustseo' ), ...Object.fromEntries( live.terms.map( ( t ) => [ t.id, t.name ] ) ) } } ),
 			h( Text, { label: __( 'Name in breadcrumbs', 'rustseo' ), value: fields.crumb, placeholder: live.title, onChange: ( v ) => set( 'crumb', v ) } ),
 			cfg.advanced && h( wp.element.Fragment, null,

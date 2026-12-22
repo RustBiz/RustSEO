@@ -24,10 +24,18 @@ class Admin extends Module {
 
 	public function hooks() {
 		add_action( 'admin_menu', array( $this, 'menu' ) );
+		add_action( 'admin_bar_menu', array( $this, 'hidden_warning' ), 100 );
 		add_filter( 'plugin_action_links_' . plugin_basename( RUSTSEO_FILE ), static function ( $links ) {
 			array_unshift( $links, '<a href="' . esc_url( admin_url( 'admin.php?page=' . self::SLUG . '#/settings' ) ) . '">' . esc_html__( 'Settings', 'rustseo' ) . '</a>' );
 			return $links;
 		} );
+	}
+
+	/** The setting is easy to leave on after building a site, and nothing else mentions it. */
+	public function hidden_warning( $bar ) {
+		if ( ! get_option( 'blog_public' ) && current_user_can( 'manage_options' ) ) {
+			$bar->add_node( array( 'id' => 'rustseo-hidden', 'title' => esc_html__( 'Hidden from search engines', 'rustseo' ), 'href' => admin_url( 'options-reading.php' ), 'meta' => array( 'title' => __( 'WordPress is asking search engines to stay away. Change it under Settings, Reading.', 'rustseo' ) ) ) );
+		}
 	}
 
 	public function menu() {
@@ -67,6 +75,7 @@ class Admin extends Module {
 			'plugins'   => admin_url( 'plugins.php' ),
 			'conflict'  => Plugin::conflict(),
 			'setupDone' => (bool) get_option( Setup::DONE ),
+			'ai'        => Ai::available(),
 			'woo'       => class_exists( 'WooCommerce' ),
 			'siteName'  => html_entity_decode( get_bloginfo( 'name' ), ENT_QUOTES, 'UTF-8' ),
 			'siteIcon'  => get_site_icon_url( 64 ),

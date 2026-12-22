@@ -2,9 +2,9 @@
 /**
  * Plugin Name:       RustSEO
  * Description:       Fast, complete SEO: titles, schema, sitemaps, share cards, breadcrumbs, redirects, internal links and live content checks. Every feature included. No upsells, no ads, no tracking.
- * Version:           1.0.0
+ * Version:           1.1.0
  * Requires at least: 6.5
- * Requires PHP:      8.2
+ * Requires PHP:      8.3
  * Author:            RustBiz
  * License:           GPL-2.0-or-later
  * License URI:       https://www.gnu.org/licenses/gpl-2.0.html
@@ -34,6 +34,8 @@
  * includes/Modules/  One file per feature.
  * includes/Addons/     Optional features, loaded only when switched on.
  * includes/Integrations/  Elementor and ACF.
+ * includes/legacy-functions.php  Other plugins' template functions, for themes
+ *                      that still call them. See Modules/Leftovers.php.
  * includes/Schema/     Schema, one class per piece. Types.php lists the things a
  *                      page can be about (events, recipes...): add new ones there.
  * assets/js/         No build step: plain JS on WordPress's bundled React.
@@ -62,7 +64,7 @@
 
 defined( 'ABSPATH' ) || exit;
 
-define( 'RUSTSEO_VERSION', '1.0.0' );
+define( 'RUSTSEO_VERSION', '1.1.0' );
 define( 'RUSTSEO_FILE', __FILE__ );
 define( 'RUSTSEO_DIR', plugin_dir_path( __FILE__ ) );
 define( 'RUSTSEO_URL', plugin_dir_url( __FILE__ ) );

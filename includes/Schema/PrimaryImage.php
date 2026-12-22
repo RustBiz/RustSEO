@@ -11,6 +11,6 @@ class PrimaryImage extends Piece {
 
 	public function build() {
 		$image = $this->ctx->image();
-		return array( array( '@type' => 'ImageObject', '@id' => $this->url() . '#primaryimage', 'url' => $image['url'], 'width' => $image['width'], 'height' => $image['height'], 'caption' => $image['alt'] ) );
+		return array( array( '@type' => 'ImageObject', '@id' => $this->url() . '#primaryimage', 'url' => $image['url'], 'contentUrl' => $image['url'], 'width' => $image['width'], 'height' => $image['height'], 'caption' => $image['alt'], 'inLanguage' => $image['alt'] ? get_bloginfo( 'language' ) : '' ) );
 	}
 }

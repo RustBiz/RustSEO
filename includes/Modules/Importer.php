@@ -85,11 +85,11 @@ class Importer extends Module {
 		'post_excerpt'      => 'excerpt',
 		'category'          => 'category',
 		'primary_category'  => 'category',
-		'categories'        => 'category',
+		'categories'        => 'categories',
 		'post_category'     => 'category',
 		'taxonomy_title'    => 'term',
 		'tag'               => 'tag',
-		'tags'              => 'tag',
+		'tags'              => 'tags',
 		'name'              => 'author',
 		'post_author'       => 'author',
 		'author_name'       => 'author',
@@ -107,8 +107,18 @@ class Importer extends Module {
 		'category_title'    => 'term',
 		'term_description'  => 'term_description',
 		'category_description' => 'term_description',
-		'pt_plural'         => 'archive',
-		'pt_single'         => 'archive',
+		'pt_plural'         => 'types',
+		'pt_single'         => 'type',
+		'currentdate'       => 'today',
+		'current_date'      => 'today',
+		'currentday'        => 'day',
+		'current_day'       => 'day',
+		'currentmonth'      => 'month',
+		'current_month'     => 'month',
+		'user_description'  => 'author_bio',
+		'author_bio'        => 'author_bio',
+		'term_hierarchy'    => 'term_path',
+		'tag_description'   => 'term_description',
 		'searchphrase'      => 'search',
 		'search_query'      => 'search',
 		'search_term'       => 'search',
@@ -124,11 +134,14 @@ class Importer extends Module {
 		'wc_brand'          => 'brand',
 	);
 
+	/** Where a plugin means something else by the same tag. Yoast lists every category; the others give one. */
+	const TAGS_FOR = array( 'yoast' => array( 'category' => 'categories', 'tag' => 'tags' ) );
+
 	/** Plugins with data on this site, as key => [ name, posts ]. */
 	private function sources() {
 		global $wpdb;
 		$found = array();
-		$names = array( 'yoast' => array( 'Yoast SEO', '_yoast_wpseo_' ), 'rankmath' => array( 'Rank Math', 'rank_math_' ), 'seopress' => array( 'SEOPress', '_seopress_' ) );
+		$names = array( 'yoast' => array( 'Yoast SEO', '_yoast_wpseo_' ), 'rankmath' => array( 'Rank Math', 'rank_math_' ), 'seopress' => array( 'SEOPress', '_seopress_' ), 'ai4seo' => array( 'AI for SEO', 'ai4seo_active_metadata' ) );
 		foreach ( $names as $key => $info ) {
 			$count = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT( DISTINCT post_id ) FROM $wpdb->postmeta WHERE meta_key LIKE %s", $wpdb->esc_like( $info[1] ) . '%' ) );
 			if ( $count || ( 'yoast' === $key && get_option( 'wpseo_titles' ) ) ) {
@@ -168,6 +181,7 @@ class Importer extends Module {
 			if ( 'yoast' === $source ) {
 				$this->yoast_settings();
 				$this->yoast_terms();
+				$this->yoast_authors();
 			} elseif ( 'rankmath' === $source ) {
 				$this->rankmath_settings();
 				$this->rankmath_terms();
@@ -187,7 +201,7 @@ class Importer extends Module {
 
 	/** How each plugin writes a tag. Theirs only, so a "#date" hashtag in Yoast text stays as it is. */
 	const TAG_STYLE = array(
-		'yoast'    => '/%%([a-z_-]+)%%/i',
+		'yoast'    => '/%%([\w-]+)%%/i',
 		'seopress' => '/%%([a-z_-]+)%%/i',
 		'rankmath' => '/%([a-z_]+)(?:\([^)]*\))?%/i',
 		'aioseo'   => '/#([a-z_]+)/i',
@@ -196,9 +210,19 @@ class Importer extends Module {
 	/** Turn another plugin's template tags into ours. Unknown ones are dropped, except in AIOSEO's style, which looks like a hashtag. */
 	private function tags( $text ) {
 		$style = self::TAG_STYLE[ $this->source ] ?? '';
+		$map   = ( self::TAGS_FOR[ $this->source ] ?? array() ) + self::TAGS;
 		return ! $style ? (string) $text : preg_replace_callback(
 			$style,
-			fn( $m ) => isset( self::TAGS[ $m[1] ] ) ? '%%' . self::TAGS[ $m[1] ] . '%%' : ( 'aioseo' === $this->source ? $m[0] : '' ),
+			function ( $m ) use ( $map ) {
+				if ( isset( $map[ $m[1] ] ) ) {
+					return '%%' . $map[ $m[1] ] . '%%';
+				}
+				// Yoast: %%cf_color%% is a custom field, %%ct_genre%% a taxonomy.
+				if ( 'yoast' === $this->source && preg_match( '/^(cf|ct)_(?!desc_)([\w-]+)$/', $m[1], $x ) ) {
+					return 'cf' === $x[1] ? "%%field:$x[2]%%" : "%%terms:$x[2]%%";
+				}
+				return 'aioseo' === $this->source ? $m[0] : '';
+			},
 			(string) $text
 		);
 	}
@@ -221,13 +245,19 @@ class Importer extends Module {
 
 	private function meta_posts( $source, $after ) {
 		global $wpdb;
-		$prefix = array( 'yoast' => '_yoast_wpseo_', 'rankmath' => 'rank_math_', 'seopress' => '_seopress_' )[ $source ];
+		$prefix = array( 'yoast' => '_yoast_wpseo_', 'rankmath' => 'rank_math_', 'seopress' => '_seopress_', 'ai4seo' => 'ai4seo_active_metadata' )[ $source ];
 		$ids    = array_map( 'intval', $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT post_id FROM $wpdb->postmeta WHERE meta_key LIKE %s AND post_id > %d ORDER BY post_id ASC LIMIT %d", $wpdb->esc_like( $prefix ) . '%', $after, self::BATCH ) ) );
 		update_meta_cache( 'post', $ids );
 		foreach ( $ids as $id ) {
 			$get    = static fn( $key ) => get_post_meta( $id, $key, true );
-			$values = array_map( $get, self::META[ $source ] );
+			$values = array_map( $get, self::META[ $source ] ?? array() );
 
+			if ( 'ai4seo' === $source ) {
+				$data   = $get( 'ai4seo_active_metadata' );
+				$data   = is_array( $data ) ? $data : (array) json_decode( (string) $data, true );
+				$text   = static fn( $key ) => is_scalar( $data[ $key ] ?? '' ) ? (string) ( $data[ $key ] ?? '' ) : '';
+				$values = array( 'focus' => self::phrases( array( $text( 'focus-keyphrase' ) ) ), 'title' => $text( 'meta-title' ), 'description' => $text( 'meta-description' ), 'og_title' => $text( 'facebook-title' ), 'og_description' => $text( 'facebook-description' ), 'x_title' => $text( 'twitter-title' ), 'x_description' => $text( 'twitter-description' ) );
+			}
 			if ( 'yoast' === $source ) {
 				$focus = array( $get( '_yoast_wpseo_focuskw' ) );
 				foreach ( (array) json_decode( (string) $get( '_yoast_wpseo_focuskeywords' ), true ) as $extra ) {
@@ -341,29 +371,101 @@ class Importer extends Module {
 		}
 	}
 
+	/** The social profiles Yoast adds to user profiles. */
+	private function yoast_authors() {
+		foreach ( get_users( array( 'capability' => 'edit_posts', 'number' => 500 ) ) as $user ) {
+			$links = array();
+			foreach ( array( 'facebook', 'instagram', 'linkedin', 'myspace', 'pinterest', 'soundcloud', 'tumblr', 'twitter', 'youtube', 'wikipedia' ) as $key ) {
+				$value = trim( (string) get_user_meta( $user->ID, $key, true ) );
+				if ( 'twitter' === $key && $value && ! str_contains( $value, '/' ) ) {
+					$value = 'https://x.com/' . ltrim( $value, '@' );
+				}
+				$links[] = str_starts_with( $value, 'http' ) ? esc_url_raw( $value ) : '';
+			}
+			$links = implode( ' ', array_filter( $links ) );
+			if ( $links && '' === Authors::get( $user->ID, 'links' ) ) {
+				update_user_meta( $user->ID, Authors::PREFIX . 'links', wp_slash( $links ) );
+			}
+		}
+	}
+
 	/** Yoast's title templates and site identity. Only fills settings still at their default. */
 	private function yoast_settings() {
 		$titles = (array) get_option( 'wpseo_titles', array() );
 		$social = (array) get_option( 'wpseo_social', array() );
 		$seps   = array( 'sc-dash' => '-', 'sc-ndash' => '–', 'sc-mdash' => '—', 'sc-middot' => '·', 'sc-bull' => '•', 'sc-pipe' => '|', 'sc-raquo' => '»' );
+		$wpseo  = (array) get_option( 'wpseo', array() );
+		$person = 'person' === ( $titles['company_or_person'] ?? '' );
+		$who    = $person ? get_userdata( (int) ( $titles['company_or_person_user_id'] ?? 0 ) ) : null;
+		$plain  = static fn( $v ) => html_entity_decode( wp_strip_all_tags( (string) $v ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+		$bots   = array_keys( array_filter( array( 'GPTBot' => ! empty( $wpseo['deny_gptbot_crawling'] ), 'CCBot' => ! empty( $wpseo['deny_ccbot_crawling'] ), 'Google-Extended' => ! empty( $wpseo['deny_google_extended_crawling'] ), 'AdsBot-Google' => ! empty( $wpseo['deny_adsbot_crawling'] ) ) ) );
 		$input  = array(
+			'home_og_title'    => $titles['open_graph_frontpage_title'] ?? '',
+			'home_og_desc'     => $titles['open_graph_frontpage_desc'] ?? '',
+			'home_og_image'    => $titles['open_graph_frontpage_image'] ?? '',
+			'author_desc'      => $titles['metadesc-author-wpseo'] ?? '',
+			'author_noindex'   => $titles['noindex-author-wpseo'] ?? '',
+			'author_off'       => $titles['disable-author'] ?? '',
+			// In this one template their %%date%% means the archive, not a post's date.
+			'date_title'       => str_replace( '%%date%%', '%%archive_title%%', $titles['title-archive-wpseo'] ?? '' ),
+			'date_noindex'     => $titles['noindex-archive-wpseo'] ?? '',
+			'date_off'         => $titles['disable-date'] ?? '',
+			'search_title'     => $titles['title-search-wpseo'] ?? '',
+			'404_title'        => $titles['title-404-wpseo'] ?? '',
+			'clean_media'      => $titles['disable-attachment'] ?? '',
+			'category_base_off' => $titles['stripcategorybase'] ?? '',
+			'crumbs_home'      => $plain( $titles['breadcrumbs-home'] ?? '' ),
+			'crumbs_sep'       => $plain( $titles['breadcrumbs-sep'] ?? '' ),
+			'rss_after'        => $plain( strtr( $titles['rssafter'] ?? '', array( '%%POSTLINK%%' => '{post_link}', '%%BLOGLINK%%' => '{site_link}', '%%AUTHORLINK%%' => '', '%%BLOGDESCLINK%%' => '{site_link}' ) ) ),
+			'site_name'        => $titles['website_name'] ?? '',
+			'site_alt_name'    => $titles['alternate_website_name'] ?? '',
+			'org_alt_name'     => $titles['company_alternate_name'] ?? '',
+			'org_legal'        => $titles['org-legal-name'] ?? '',
+			'org_desc'         => $titles['org-description'] ?? '',
+			'org_email'        => $titles['org-email'] ?? '',
+			'org_phone'        => $titles['org-phone'] ?? '',
+			'org_founded'      => $titles['org-founding-date'] ?? '',
+			'org_size'         => $titles['org-number-employees'] ?? '',
+			'org_vat'          => $titles['org-vat-id'] ?? '',
+			'org_tax'          => $titles['org-tax-id'] ?? '',
+			'org_duns'         => $titles['org-duns'] ?? '',
+			'org_lei'          => $titles['org-leicode'] ?? '',
+			'org_iso'          => $titles['org-iso'] ?? '',
+			'social_other'     => implode( "\n", array_merge( array( $social['pinterest_url'] ?? '' ), (array) ( $social['other_social_urls'] ?? array() ) ) ),
+			'verify_yandex'    => $wpseo['yandexverify'] ?? '',
+			'verify_pinterest' => $social['pinterestverify'] ?? '',
+			'llms_on'          => ! empty( $wpseo['enable_llms_txt'] ) ?: '',
+			'check_inclusive'  => ! empty( $wpseo['inclusive_language_analysis_active'] ) ?: '',
+			'clean_search'     => ! empty( $wpseo['search_cleanup'] ) ?: '',
+			'clean_emoji'      => ! empty( $wpseo['remove_emoji_scripts'] ) ?: '',
+			// Only the crawlers they chose. Our own switch covers many more.
+			'robots_custom'    => implode( "\n", array_map( static fn( $bot ) => "User-agent: $bot\nDisallow: /\n", $bots ) ),
 			'separator'        => $seps[ $titles['separator'] ?? '' ] ?? '',
 			'home_title'       => $titles['title-home-wpseo'] ?? '',
 			'home_desc'        => $titles['metadesc-home-wpseo'] ?? '',
 			'author_title'     => $titles['title-author-wpseo'] ?? '',
-			'org_type'         => 'person' === ( $titles['company_or_person'] ?? '' ) ? 'person' : '',
-			'org_name'         => $titles['company_name'] ?? '',
-			'org_logo'         => $titles['company_logo'] ?? '',
+			'org_type'         => $person ? 'person' : '',
+			'org_name'         => $person ? ( $who->display_name ?? $titles['person_name'] ?? '' ) : ( $titles['company_name'] ?? '' ),
+			'org_logo'         => $titles[ $person ? 'person_logo' : 'company_logo' ] ?? '',
 			'og_image'         => $social['og_default_image'] ?? '',
 			'social_facebook'  => $social['facebook_site'] ?? '',
 			'social_x'         => $social['twitter_site'] ?? '',
 			'social_instagram' => $social['instagram_url'] ?? '',
 			'social_linkedin'  => $social['linkedin_url'] ?? '',
 			'social_youtube'   => $social['youtube_url'] ?? '',
-			'verify_google'    => get_option( 'wpseo', array() )['googleverify'] ?? '',
-			'verify_bing'      => get_option( 'wpseo', array() )['msverify'] ?? '',
+			'verify_google'    => $wpseo['googleverify'] ?? '',
+			'verify_bing'      => $wpseo['msverify'] ?? '',
 		);
-		foreach ( Settings::fields() as $id => $field ) {
+		foreach ( array( 'principles' => 'publishing_principles', 'funding' => 'ownership_funding_info', 'feedback' => 'actionable_feedback_policy', 'corrections' => 'corrections_policy', 'ethics' => 'ethics_policy', 'diversity' => 'diversity_policy', 'staffing' => 'diversity_staffing_report' ) as $ours => $theirs ) {
+			$input[ "policy_$ours" ] = array_filter( array( (int) ( $titles[ $theirs . '_id' ] ?? 0 ) ) );
+		}
+		foreach ( array_keys( Settings::fields() ) as $id ) {
+			if ( preg_match( '/^pt_(.+)_schema_(page|article)$/', $id, $m ) ) {
+				$input[ $id ] = $titles[ "schema-{$m[2]}-type-{$m[1]}" ] ?? '';
+			}
+			if ( preg_match( '/^archive_(.+)_(title|desc|noindex)$/', $id, $m ) ) {
+				$input[ $id ] = $titles[ array( 'title' => 'title-', 'desc' => 'metadesc-', 'noindex' => 'noindex-' )[ $m[2] ] . 'ptarchive-' . $m[1] ] ?? '';
+			}
 			if ( preg_match( '/^(pt|tax)_(.+)_(title|desc|noindex)$/', $id, $m ) ) {
 				$their        = array( 'title' => 'title-', 'desc' => 'metadesc-', 'noindex' => 'noindex-' )[ $m[3] ] . ( 'tax' === $m[1] ? 'tax-' : '' ) . $m[2];
 				$input[ $id ] = $titles[ $their ] ?? '';
@@ -376,9 +478,10 @@ class Importer extends Module {
 	private function fill_settings( $input ) {
 		$fields = Settings::fields();
 		$new    = array();
-		foreach ( array_filter( $input ) as $id => $value ) {
+		foreach ( $input as $id => $value ) {
 			$field = $fields[ $id ] ?? null;
-			if ( $field && Settings::get( $id ) === ( $field['default'] ?? ( 'toggle' === $field['type'] ? false : '' ) ) ) {
+			// Only changed settings are stored, so nothing stored means nobody has chosen yet.
+			if ( $field && ! in_array( $value, array( '', null, array() ), true ) && null === Settings::raw( $id ) ) {
 				$new[ $id ] = 'template' === $field['type'] ? $this->tags( $value ) : $value;
 			}
 		}
@@ -403,6 +506,22 @@ class Importer extends Module {
 			'social_x'        => $t['twitter_author_names'] ?? '',
 			'verify_google'   => $g['google_verify'] ?? '',
 			'verify_bing'     => $g['bing_verify'] ?? '',
+			'verify_yandex'   => $g['yandex_verify'] ?? '',
+			'verify_pinterest' => $g['pinterest_verify'] ?? '',
+			'category_base_off' => 'on' === ( $g['strip_category_base'] ?? '' ) ?: '',
+			'crumbs_home'     => $g['breadcrumbs_home_label'] ?? '',
+			'crumbs_sep'      => $g['breadcrumbs_separator'] ?? '',
+			'home_og_title'   => $t['homepage_facebook_title'] ?? '',
+			'home_og_desc'    => $t['homepage_facebook_description'] ?? '',
+			'home_og_image'   => $t['homepage_facebook_image'] ?? '',
+			'author_off'      => 'on' === ( $t['disable_author_archives'] ?? '' ) ?: '',
+			'date_off'        => 'on' === ( $t['disable_date_archives'] ?? '' ) ?: '',
+			'search_title'    => $t['search_title'] ?? '',
+			'404_title'       => $t['404_title'] ?? '',
+			'site_name'       => $t['website_name'] ?? '',
+			'site_alt_name'   => $t['website_alternate_name'] ?? '',
+			'org_desc'        => $t['organization_description'] ?? '',
+			'social_other'    => $t['social_additional_profiles'] ?? '',
 		);
 		foreach ( array_keys( Settings::fields() ) as $id ) {
 			if ( preg_match( '/^(pt|tax)_(.+)_(title|desc|noindex)$/', $id, $m ) ) {
@@ -422,7 +541,14 @@ class Importer extends Module {
 		$dynamic = json_decode( (string) get_option( 'aioseo_options_dynamic', '' ), true );
 		$global  = $options['searchAppearance']['global'] ?? array();
 		$plain   = static fn( $v ) => html_entity_decode( (string) $v, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+		$social  = (array) ( $options['social']['profiles']['urls'] ?? array() );
+		$social  = empty( $options['social']['profiles']['sameUsername']['enable'] ) ? $social : array();
+		$own     = array( 'facebookPageUrl' => 'social_facebook', 'twitterUrl' => 'social_x', 'instagramUrl' => 'social_instagram', 'linkedinUrl' => 'social_linkedin', 'youtubeUrl' => 'social_youtube' );
 		$input   = array(
+			'verify_yandex'     => $options['webmasterTools']['yandex'] ?? '',
+			'verify_pinterest'  => $options['webmasterTools']['pinterest'] ?? '',
+			'category_base_off' => ! empty( $options['searchAppearance']['advanced']['removeCategoryBase'] ) ?: '',
+			'social_other'      => implode( "\n", array_filter( array_merge( array_values( array_diff_key( $social, $own ) ), preg_split( '/\s+/', (string) ( $options['social']['profiles']['additionalUrls'] ?? '' ) ) ), 'is_string' ) ),
 			'separator'     => $plain( $global['separator'] ?? '' ),
 			'home_title'    => $plain( $global['siteTitle'] ?? '' ),
 			'home_desc'     => $plain( $global['metaDescription'] ?? '' ),
@@ -432,6 +558,9 @@ class Importer extends Module {
 			'verify_google' => $options['webmasterTools']['google'] ?? '',
 			'verify_bing'   => $options['webmasterTools']['bing'] ?? '',
 		);
+		foreach ( $own as $theirs => $ours ) {
+			$input[ $ours ] = $social[ $theirs ] ?? '';
+		}
 		foreach ( array( 'postTypes' => 'pt', 'taxonomies' => 'tax' ) as $theirs => $ours ) {
 			foreach ( (array) ( $dynamic['searchAppearance'][ $theirs ] ?? array() ) as $name => $set ) {
 				$input[ "{$ours}_{$name}_title" ]   = $plain( $set['title'] ?? '' );
@@ -485,6 +614,10 @@ class Importer extends Module {
 		global $wpdb;
 		$list = array();
 		if ( 'yoast' === $source ) {
+			// The "redirect" box on a single post.
+			foreach ( $wpdb->get_results( "SELECT m.post_id, m.meta_value FROM $wpdb->postmeta m JOIN $wpdb->posts p ON p.ID = m.post_id AND p.post_status = 'publish' WHERE m.meta_key = '_yoast_wpseo_redirect' AND m.meta_value <> ''" ) as $r ) {
+				$list[] = array( (string) get_permalink( (int) $r->post_id ), $r->meta_value, 301, false );
+			}
 			foreach ( (array) get_option( 'wpseo-premium-redirects-base', array() ) as $r ) {
 				if ( is_array( $r ) ) {
 					$list[] = array( $r['origin'] ?? '', $r['url'] ?? '', $r['type'] ?? 301, 'regex' === ( $r['format'] ?? '' ) );

@@ -22,6 +22,8 @@ final class Text {
 	public static function plain( $html ) {
 		$html = preg_replace( '#<(script|style|noscript)\b[^>]*>.*?</\1>#is', ' ', (string) $html );
 		$html = strip_shortcodes( preg_replace( '/<!--.*?-->/s', '', $html ) );
+		// Shortcodes left by plugins that are gone. Ordinary [bracketed words] stay.
+		$html = preg_replace( '/\[\/?[a-z][a-z0-9]*(?:[_-][\w-]*|\s+[\w-]+=[^\]]*)[^\]\s]*(?:\s+[\w-]+=[^\]]*)?\s*\/?\]/i', ' ', $html );
 		$html = wp_strip_all_tags( preg_replace( '/<(\/?)(p|div|h[1-6]|li|br|td|th|figure|blockquote)\b/i', ' <$1$2', $html ) );
 		$text = html_entity_decode( $html, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
 		return trim( preg_replace( '/[\s\x{00A0}]+/u', ' ', $text ) ?? '' );

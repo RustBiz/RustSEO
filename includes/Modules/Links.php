@@ -26,7 +26,42 @@ class Links extends Module {
 		if ( wp_is_post_revision( $id ) || wp_is_post_autosave( $id ) || ! isset( Plugin::post_types()[ $post->post_type ] ) ) {
 			return;
 		}
-		'publish' === $post->post_status ? self::index( $post ) : $this->forget( $id );
+		if ( 'publish' === $post->post_status ) {
+			self::index( $post );
+			self::adopt( $post );
+		} else {
+			$this->forget( $id );
+		}
+	}
+
+	/** Links written before this page existed can now be matched to it. */
+	private static function adopt( $post ) {
+		global $wpdb;
+		$table = Database::table( 'links' );
+		$slug  = '%' . $wpdb->esc_like( $post->post_name ) . '%';
+		$rows  = '' === $post->post_name ? array() : $wpdb->get_results( $wpdb->prepare( "SELECT id, url FROM $table WHERE target_id = 0 AND type = 'internal' AND post_id <> %d AND url LIKE %s LIMIT 200", $post->ID, $slug ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		foreach ( $rows as $row ) {
+			if ( url_to_postid( self::absolute( $row->url ) ) === $post->ID ) {
+				$wpdb->update( $table, array( 'target_id' => $post->ID ), array( 'id' => $row->id ) );
+			}
+		}
+	}
+
+	/** A link as a full address. Handles "/page", "page" and "//site/page". */
+	private static function absolute( $url ) {
+		if ( str_starts_with( $url, '//' ) ) {
+			return 'https:' . $url;
+		}
+		if ( preg_match( '#^https?://#i', $url ) ) {
+			return $url;
+		}
+		$origin = preg_replace( '#^(https?://[^/]+).*$#', '$1', home_url() );
+		return str_starts_with( $url, '/' ) ? $origin . $url : home_url( '/' . $url );
+	}
+
+	/** www.example.com and example.com are the same site. */
+	private static function host( $url ) {
+		return preg_replace( '/^www\./', '', strtolower( (string) wp_parse_url( $url, PHP_URL_HOST ) ) );
 	}
 
 	public function forget( $id ) {
@@ -48,7 +83,7 @@ class Links extends Module {
 		global $wpdb;
 		$table = Database::table( 'links' );
 		$wpdb->delete( $table, array( 'post_id' => $post->ID ) );
-		$home = wp_parse_url( home_url(), PHP_URL_HOST );
+		$home = self::host( home_url() );
 		$seen = array();
 		preg_match_all( '/<a\s[^>]*href=["\']([^"\'#][^"\']*)["\']/i', $html, $m );
 		foreach ( $m[1] as $url ) {
@@ -57,9 +92,9 @@ class Links extends Module {
 				continue;
 			}
 			$seen[ $url ] = true;
-			$host         = wp_parse_url( $url, PHP_URL_HOST );
-			$internal     = ! $host || $host === $home;
-			$target       = $internal ? url_to_postid( $host ? $url : home_url( $url ) ) : 0;
+			$full         = self::absolute( $url );
+			$internal     = self::host( $full ) === $home;
+			$target       = $internal ? url_to_postid( $full ) : 0;
 			if ( $target === $post->ID ) {
 				continue;
 			}

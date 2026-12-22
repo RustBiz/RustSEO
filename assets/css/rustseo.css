@@ -89,7 +89,8 @@
 .rseo-link { padding: 0; border: 0; background: none; color: var(--rust); font-size: 13px; cursor: pointer; }
 .rseo-link:hover { text-decoration: underline; }
 .rseo-link.is-danger { color: var(--poor); }
-.rseo-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 0; }
+.rseo-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0 0; }
+.rseo-actions .rseo-help { margin: 0; }
 .rseo-seg { display: inline-flex; margin: 0 0 12px; padding: 2px; border-radius: 6px; background: #e4e8eb; }
 .rseo-seg button { padding: 4px 12px; border: 0; border-radius: 4px; background: none; color: var(--ink); font-size: 13px; cursor: pointer; }
 .rseo-seg button[aria-pressed=true] { background: #fff; font-weight: 600; box-shadow: 0 1px 2px rgb(0 0 0 / .15); }

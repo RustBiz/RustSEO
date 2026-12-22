@@ -11,6 +11,22 @@ class Social extends Module {
 
 	public function front_hooks() {
 		add_action( 'wp_head', array( $this, 'print_tags' ), 3 );
+		add_filter( 'oembed_response_data', array( $this, 'embed' ), 20, 2 );
+	}
+
+	/** Sites that embed a post, and Discord, use this answer: give them the share title and image. */
+	public function embed( $data, $post ) {
+		$og = Repository::get( Context::for_post( $post ) )['og'];
+		if ( $og ) {
+			$data['title'] = $og['og:title'] ?? $data['title'];
+			// The three only make sense together.
+			if ( isset( $og['og:image'], $og['og:image:width'], $og['og:image:height'] ) ) {
+				$data['thumbnail_url']    = $og['og:image'];
+				$data['thumbnail_width']  = (int) $og['og:image:width'];
+				$data['thumbnail_height'] = (int) $og['og:image:height'];
+			}
+		}
+		return $data;
 	}
 
 	public function print_tags() {
@@ -26,7 +42,7 @@ class Social extends Module {
 		}
 	}
 
-	private static function is_article( Context $ctx ) {
+	public static function is_article( Context $ctx ) {
 		return 'post' === $ctx->kind && ! $ctx->is_front() && 'None' !== Schema::article_type( $ctx );
 	}
 
@@ -40,11 +56,12 @@ class Social extends Module {
 			return array();
 		}
 		$image = $ctx->image();
+		$home  = static fn( $id ) => 'home' === $ctx->kind ? $ctx->replace( Settings::get( $id ) ) : '';
 		$tags  = array(
 			'og:locale'      => str_replace( '-', '_', get_bloginfo( 'language' ) ),
-			'og:type'        => self::is_article( $ctx ) ? 'article' : 'website',
-			'og:title'       => $ctx->replace( $ctx->field( 'og_title' ) ) ?: $ctx->title(),
-			'og:description' => $ctx->replace( $ctx->field( 'og_description' ) ) ?: $ctx->description(),
+			'og:type'        => self::is_article( $ctx ) ? 'article' : ( 'author' === $ctx->kind ? 'profile' : 'website' ),
+			'og:title'       => $ctx->replace( $ctx->field( 'og_title' ) ) ?: $home( 'home_og_title' ) ?: $ctx->title(),
+			'og:description' => $ctx->replace( $ctx->field( 'og_description' ) ) ?: $home( 'home_og_desc' ) ?: $ctx->description(),
 			'og:url'         => $ctx->canonical(),
 			'og:site_name'   => html_entity_decode( get_bloginfo( 'name' ), ENT_QUOTES, 'UTF-8' ),
 		);
@@ -52,6 +69,7 @@ class Social extends Module {
 			$tags['og:image']        = $image['url'];
 			$tags['og:image:width']  = $image['width'] ?: '';
 			$tags['og:image:height'] = $image['height'] ?: '';
+			$tags['og:image:type']   = $image['type'];
 			$tags['og:image:alt']    = $image['alt'];
 		}
 		if ( self::is_article( $ctx ) ) {
@@ -77,6 +95,10 @@ class Social extends Module {
 			'twitter:image'       => $image,
 		);
 		if ( self::is_article( $ctx ) ) {
+			// The writer's own account, if their profile lists one.
+			if ( preg_match( '#https?://(?:www\.)?(?:x|twitter)\.com/(\w+)#i', Authors::get( $ctx->object->post_author, 'links' ), $m ) ) {
+				$tags['twitter:creator'] = '@' . $m[1];
+			}
 			// Slack shows these two pairs under the preview.
 			$minutes                = max( 1, (int) round( count( preg_split( '/\s+/u', wp_strip_all_tags( $ctx->object->post_content ) ) ) / 220 ) );
 			$tags['twitter:label1'] = __( 'Written by', 'rustseo' );

@@ -30,6 +30,7 @@ final class Builder {
 			'og'          => Social::og( $ctx ),
 			'x'           => Social::x( $ctx ),
 			'schema'      => Schema::graph( $ctx ),
+			'author'      => Social::is_article( $ctx ) ? get_the_author_meta( 'display_name', $ctx->object->post_author ) : '',
 		);
 		return apply_filters( 'rustseo_indexable_data', $data, $ctx );
 	}

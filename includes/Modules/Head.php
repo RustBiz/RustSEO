@@ -62,6 +62,9 @@ class Head extends Module {
 		if ( $data['canonical'] ) {
 			printf( "<link rel=\"canonical\" href=\"%s\">\n", esc_url( $data['canonical'] ) );
 		}
+		if ( $data['author'] ) {
+			printf( "<meta name=\"author\" content=\"%s\">\n", esc_attr( $data['author'] ) ); // LinkedIn shows it.
+		}
 		if ( is_front_page() ) {
 			foreach ( self::VERIFY as $id => $meta ) {
 				$code = Settings::get( $id );
@@ -86,6 +89,9 @@ class Head extends Module {
 				'fields' => array(
 					array( 'id' => 'home_title', 'type' => 'template', 'label' => __( 'Title', 'rustseo' ), 'default' => '%%sitename%% %%page%% %%sep%% %%tagline%%' ),
 					array( 'id' => 'home_desc', 'type' => 'template', 'long' => true, 'label' => __( 'Description', 'rustseo' ), 'default' => '%%tagline%%' ),
+					array( 'id' => 'home_og_title', 'type' => 'template', 'label' => __( 'Share title', 'rustseo' ), 'help' => __( 'For links on social sites. Leave empty to use the title above.', 'rustseo' ) ),
+					array( 'id' => 'home_og_desc', 'type' => 'template', 'long' => true, 'label' => __( 'Share description', 'rustseo' ) ),
+					array( 'id' => 'home_og_image', 'type' => 'image', 'label' => __( 'Share image', 'rustseo' ) ),
 					array(
 						'id'      => 'separator',
 						'type'    => 'select',
@@ -132,9 +138,12 @@ class Head extends Module {
 			'collapsed' => true,
 			'fields'    => array(
 				array( 'id' => 'author_title', 'type' => 'template', 'label' => __( 'Author page title', 'rustseo' ), 'default' => '%%author%%' . $suffix ),
+				array( 'id' => 'author_desc', 'type' => 'template', 'long' => true, 'label' => __( 'Author page description', 'rustseo' ), 'default' => '%%author_bio%%' ),
 				array( 'id' => 'author_noindex', 'type' => 'toggle', 'label' => __( 'Hide author pages from search engines', 'rustseo' ), 'help' => __( 'Worth turning on for a site with one author: the page repeats your blog.', 'rustseo' ) ),
 				array( 'id' => 'date_title', 'type' => 'template', 'label' => __( 'Date archive title', 'rustseo' ), 'default' => '%%archive%%' . $suffix ),
 				array( 'id' => 'date_noindex', 'type' => 'toggle', 'label' => __( 'Hide date archives from search engines', 'rustseo' ), 'default' => true ),
+				array( 'id' => 'author_off', 'type' => 'toggle', 'label' => __( 'Turn author pages off', 'rustseo' ), 'help' => __( 'Visitors go to the homepage instead.', 'rustseo' ) ),
+				array( 'id' => 'date_off', 'type' => 'toggle', 'label' => __( 'Turn date archives off', 'rustseo' ), 'help' => __( 'Visitors go to the homepage instead.', 'rustseo' ) ),
 				array( 'id' => 'search_title', 'type' => 'template', 'label' => __( 'Search results title', 'rustseo' ), 'default' => 'Search: %%search%%' . $suffix ),
 				array( 'id' => '404_title', 'type' => 'template', 'label' => __( 'Not-found page title', 'rustseo' ), 'default' => 'Page not found %%sep%% %%sitename%%' ),
 			),

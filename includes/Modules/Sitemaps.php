@@ -108,11 +108,11 @@ class Sitemaps extends Module {
 		foreach ( $this->taxonomies() as $tax ) {
 			$count = (int) wp_count_terms( array( 'taxonomy' => $tax, 'hide_empty' => true ) );
 			for ( $i = 1; $i <= ceil( $count / self::PER_PAGE ); $i++ ) {
-				$items[] = array( $tax . '-sitemap' . ( $i > 1 ? $i : '' ), '' );
+				$items[] = array( $tax . '-sitemap' . ( $i > 1 ? $i : '' ), get_lastpostmodified( 'gmt' ) );
 			}
 		}
-		if ( ! Settings::get( 'author_noindex' ) ) {
-			$items[] = array( 'author-sitemap', '' );
+		if ( self::authors() ) {
+			$items[] = array( 'author-sitemap', get_lastpostmodified( 'gmt', 'post' ) );
 		}
 		$xml = self::header( '<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' );
 		foreach ( apply_filters( 'rustseo_sitemap_index', $items ) as $item ) {
@@ -124,6 +124,28 @@ class Sitemaps extends Module {
 	private static function lastmod( $gmt ) {
 		$time = $gmt && ! str_starts_with( $gmt, '0000' ) ? strtotime( $gmt . ' UTC' ) : 0;
 		return $time ? '<lastmod>' . gmdate( DATE_W3C, $time ) . '</lastmod>' : '';
+	}
+
+	private static function authors() {
+		return ! Settings::get( 'author_noindex' ) && ! Settings::get( 'author_off' );
+	}
+
+	/** When each term's or author's newest change was: id => date. */
+	private static function newest( $kind, array $ids ) {
+		global $wpdb;
+		$ids = implode( ',', array_map( 'intval', $ids ) ) ?: '0';
+		// phpcs:disable WordPress.DB -- integers only.
+		$rows = 'term' === $kind
+			? $wpdb->get_results( "SELECT tt.term_id AS id, MAX( p.post_modified_gmt ) AS newest FROM $wpdb->term_taxonomy tt JOIN $wpdb->term_relationships r ON r.term_taxonomy_id = tt.term_taxonomy_id JOIN $wpdb->posts p ON p.ID = r.object_id AND p.post_status = 'publish' WHERE tt.term_id IN ($ids) GROUP BY tt.term_id" )
+			: $wpdb->get_results( "SELECT post_author AS id, MAX( post_modified_gmt ) AS newest FROM $wpdb->posts WHERE post_status = 'publish' AND post_type = 'post' AND post_author IN ($ids) GROUP BY post_author" );
+		// phpcs:enable
+		return wp_list_pluck( $rows, 'newest', 'id' );
+	}
+
+	/** Address of a type's archive, unless a real page stands in for it, as WooCommerce's shop page does. */
+	private static function archive( $type ) {
+		$link = Settings::get( "archive_{$type}_noindex" ) || 'post' === $type ? '' : (string) get_post_type_archive_link( $type );
+		return $link && ! url_to_postid( $link ) ? $link : '';
 	}
 
 	public static function count( $type ) {
@@ -160,8 +182,14 @@ class Sitemaps extends Module {
 			if ( 'page' === $name && 1 === $page && 'page' !== get_option( 'show_on_front' ) ) {
 				$rows[] = array( 'loc' => home_url( '/' ), 'mod' => get_lastpostmodified( 'gmt' ) );
 			}
+			if ( 1 === $page && self::archive( $name ) ) {
+				$rows[] = array( 'loc' => self::archive( $name ), 'mod' => get_lastpostmodified( 'gmt', $name ) );
+			}
 			foreach ( self::posts( $name, $page ) as $post ) {
 				$url       = get_permalink( $post );
+				if ( wp_parse_url( $url, PHP_URL_HOST ) !== wp_parse_url( home_url(), PHP_URL_HOST ) ) {
+					continue; // Some plugins point a post at another site.
+				}
 				$canonical = Fields::get( 'post', $post->ID, 'canonical' );
 				if ( $canonical && untrailingslashit( $canonical ) !== untrailingslashit( $url ) ) {
 					continue; // Points elsewhere, so it does not belong here.
@@ -170,15 +198,19 @@ class Sitemaps extends Module {
 			}
 		} elseif ( in_array( $name, $this->taxonomies(), true ) ) {
 			$terms = get_terms( array( 'taxonomy' => $name, 'hide_empty' => true, 'number' => self::PER_PAGE, 'offset' => ( $page - 1 ) * self::PER_PAGE ) );
-			foreach ( is_array( $terms ) ? $terms : array() as $term ) {
+			$terms  = is_array( $terms ) ? $terms : array();
+			$newest = self::newest( 'term', wp_list_pluck( $terms, 'term_id' ) );
+			foreach ( $terms as $term ) {
 				$url = get_term_link( $term );
 				if ( is_string( $url ) && '1' !== Fields::get( 'term', $term->term_id, 'noindex' ) ) {
-					$rows[] = array( 'loc' => $url );
+					$rows[] = array( 'loc' => $url, 'mod' => $newest[ $term->term_id ] ?? '' );
 				}
 			}
-		} elseif ( 'author' === $name && 1 === $page && ! Settings::get( 'author_noindex' ) ) {
-			foreach ( get_users( array( 'has_published_posts' => array( 'post' ), 'number' => self::PER_PAGE, 'fields' => array( 'ID' ) ) ) as $user ) {
-				$rows[] = array( 'loc' => get_author_posts_url( $user->ID ) );
+		} elseif ( 'author' === $name && 1 === $page && self::authors() ) {
+			$users  = get_users( array( 'has_published_posts' => array( 'post' ), 'number' => self::PER_PAGE, 'fields' => array( 'ID' ) ) );
+			$newest = self::newest( 'author', wp_list_pluck( $users, 'ID' ) );
+			foreach ( $users as $user ) {
+				$rows[] = array( 'loc' => get_author_posts_url( $user->ID ), 'mod' => $newest[ $user->ID ] ?? '' );
 			}
 		}
 		$rows = apply_filters( 'rustseo_sitemap_urls', $rows, $name, $page );

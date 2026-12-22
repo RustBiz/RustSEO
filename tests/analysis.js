@@ -31,6 +31,11 @@ check( 'terms are not asked for links', seo( { isTerm: true, content: 'Hens.' },
 check( 'related keyphrases, five at most', a.analyze( { focus: 'a1,b,c,d,e,f,g,h' } ).extra.length === 5 );
 check( 'an empty page does not crash', a.analyze( {} ).seo.score >= 0 && a.analyze( {} ).readability.score === null );
 
+check( 'bracketed words count, shortcodes do not', a.wordsOf( a.plain( 'Eggs [the brown ones] here [gallery ids="1,2"] [x]' ) ).length === 5, a.plain( 'Eggs [the brown ones] here [gallery ids="1,2"] [x]' ) );
+check( 'list markers split points', a.sentencesOf( '✔ Fresh eggs ✔ Fast delivery ✔ Fair prices' ).length === 3 );
+check( 'a keyphrase of common words', seo( { ...hens, focus: 'how to' }, 'keyphrase' ) === 'poor' );
+check( 'links that give the topic away', seo( { ...hens, content: p( '<a href="/x">Backyard hens</a>' ) }, 'competing' ) === 'poor' && seo( { ...hens, content: p( '<a href="/x">Feeding backyard hens in winter</a>' ) }, 'competing' ) === undefined );
+
 // Alt text
 const alts = ( ...list ) => a.judgeAlts( list.map( ( alt, key ) => ( { alt, key } ) ) );
 check( 'missing', alts( '', null, '  ' ).every( ( i ) => i[ 0 ] === 'missing' ) );
@@ -44,6 +49,8 @@ check( 'good text passes', ! alts( 'Two brown hens eating corn beside a red barn
 // Readability
 check( 'long sentences', reads( p( 'word '.repeat( 30 ) + 'end.', 5 ), 'sentences' ) === 'poor' && reads( p( 'The hens eat corn. They like it a lot. Then they sleep all night in the coop until morning.', 4 ), 'sentences' ) === 'good' );
 check( 'passive voice', reads( p( 'The eggs were collected by Tom. The door was closed by Ann. The coop was built by Sam last year.', 4 ), 'passive' ) === 'poor' );
+check( 'passive with a word between, and contractions', reads( p( 'The eggs are now trusted by all. It’s collected by Tom each day. The coop is also cleaned by Ann.', 4 ), 'passive' ) === 'poor' );
+check( 'adjectives are not passive', reads( p( 'We are tired today. The hens are excited now. She got married in May last year.', 4 ), 'passive' ) === 'good' );
 check( 'same openings', reads( p( 'Hens eat corn all day. Hens drink water often. Hens sleep at night in the warm coop.', 4 ), 'starts' ) === 'poor' );
 check( 'English-only checks stay quiet elsewhere', reads( p( 'Las gallinas comen maíz todos los días. Beben agua fresca. Duermen de noche en el gallinero.', 5 ), 'flesch', { locale: 'es-ES' } ) === undefined );
 

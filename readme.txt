@@ -3,8 +3,8 @@ Contributors: rustbiz
 Tags: seo, sitemap, schema, redirects, open graph
 Requires at least: 6.5
 Tested up to: 7.3
-Requires PHP: 8.2
-Stable tag: 1.0.0
+Requires PHP: 8.3
+Stable tag: 1.1.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -29,11 +29,14 @@ It includes:
 * Redirects with patterns and CSV, added for you when an address changes
 * A log of broken addresses that stores no visitor details
 * robots.txt rules, AI crawler blocking, and llms.txt with your own picks
-* Title and description ideas from the AI provider you connect in WordPress
+* Title, description and alt text drafts from the AI provider you connect in WordPress, one at a time or a screenful
+* Abilities for AI assistants: read and update a page's SEO, find weak pages, list broken addresses
+* A readable sitemap for visitors, as a block or [rustseo_sitemap]
+* Shorter category addresses, spam search blocking, and saving small fixes without a new date
 * .htaccess editing that undoes itself if the site breaks
 * SEO data in the REST API for headless sites
 * SEO Manager and SEO Editor roles
-* Import from Yoast SEO, Rank Math, All in One SEO, SEOPress and Redirection
+* Import from Yoast SEO, Rank Math, All in One SEO, SEOPress, AI for SEO and Redirection
 * Add-ons, off until you need them: Local business, WooCommerce, Video and News
 * Works with Elementor and Advanced Custom Fields
 
@@ -50,6 +53,18 @@ Install RustSEO while the old one is still active, import under RustSEO > Tools,
 No. To remove everything, add define( 'RUSTSEO_DELETE_DATA', true ); to wp-config.php before you delete the plugin.
 
 == Changelog ==
+
+= 1.1.0 =
+* Needs PHP 8.3 or later. Tested on 8.3 and 8.6.
+* After a switch, old breadcrumb shortcodes, blocks and template functions keep working, and FAQ and how-to blocks from Yoast, Rank Math and AIOSEO keep their schema.
+* The importer brings over far more: per-post redirects, organization details, policy pages, homepage sharing, archive titles, breadcrumb text, crawler rules and author profiles.
+* Added AI drafts for alt text and missing descriptions, abilities for AI assistants, a readable sitemap, shorter category addresses, spam search blocking, and a way to keep a page's date after a small fix.
+* Added new template tags: all categories, all tags, content type, today's date, author biography and taxonomy terms.
+* Writing checks: many more linking words, better passive voice detection, and checks for weak keyphrases and links that give your topic away.
+* Fixed: words in [square brackets] were left out of the word count.
+* Fixed: links written before their target page existed were never counted, and www links counted as external.
+* Fixed: addresses mixing several categories, and page numbers that don't exist, could be listed by search engines.
+* Fixed: search result pages described themselves as the homepage in their schema.
 
 = 1.0.0 =
 * Added importers, guided setup, Local, WooCommerce, Video and News add-ons, and Elementor and ACF support.

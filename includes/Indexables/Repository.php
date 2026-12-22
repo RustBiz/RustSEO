@@ -1,7 +1,7 @@
 <?php
 namespace RustSEO\Indexables;
 
-use RustSEO\Core\{Context, Database, Fields};
+use RustSEO\Core\{Context, Database, Fields, Variables};
 
 defined( 'ABSPATH' ) || exit;
 
@@ -16,7 +16,7 @@ defined( 'ABSPATH' ) || exit;
 final class Repository {
 
 	/** Bump when Builder's output changes shape. */
-	const FORMAT = 2;
+	const FORMAT = 3;
 
 	/** Context kind => object_type. Kinds missing here are never stored. */
 	const TYPES = array( 'home' => 'home', 'post' => 'post', 'term' => 'term', 'author' => 'user', 'archive' => 'archive' );
@@ -26,6 +26,11 @@ final class Repository {
 	/** The year is included because %%year%% may be in any title. */
 	public static function version() {
 		return self::FORMAT . '.' . get_option( 'rustseo_index_v', '0' ) . '.' . wp_date( 'Y' );
+	}
+
+	/** For pages that show today's date: stale tomorrow. */
+	private static function today() {
+		return self::version() . wp_date( '.md' );
 	}
 
 	/** Make every row stale. */
@@ -45,7 +50,7 @@ final class Repository {
 	/** @return array|null [ object_type, object_id, object_subtype ] or null if not storable. */
 	private static function key( Context $ctx ) {
 		$type = self::TYPES[ $ctx->kind ] ?? null;
-		if ( ! $type || ( 'home' !== $type && ! $ctx->object ) || $ctx->page_number() > 1 ) {
+		if ( ! $type || ( 'home' !== $type && ! $ctx->object ) || $ctx->page_number() > 1 || $ctx->mixed ) {
 			return null;
 		}
 		return match ( $type ) {
@@ -66,12 +71,13 @@ final class Repository {
 		$table = Database::table( 'indexables' );
 		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 		$row  = $wpdb->get_row( $wpdb->prepare( "SELECT version, data FROM $table WHERE object_type = %s AND object_id = %d AND object_subtype = %s", ...$key ) );
-		$data = $row && self::version() === $row->version ? json_decode( $row->data, true ) : null;
+		$data = $row && in_array( $row->version, array( self::version(), self::today() ), true ) ? json_decode( $row->data, true ) : null;
 		return is_array( $data ) ? $data : self::store( $ctx, $key );
 	}
 
 	private static function store( Context $ctx, $key ) {
 		global $wpdb;
+		Variables::$daily = false;
 		$data  = Builder::build( $ctx );
 		$json  = wp_json_encode( $data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
 		$score = static fn( $f ) => '' === $ctx->field( $f ) ? null : (int) $ctx->field( $f );
@@ -88,7 +94,7 @@ final class Repository {
 					'cornerstone'    => (int) ( '1' === $ctx->field( 'cornerstone' ) ),
 					'score'          => $score( 'score' ),
 					'readability'    => $score( 'readability' ),
-					'version'        => self::version(),
+					'version'        => Variables::$daily ? self::today() : self::version(),
 					'updated'        => current_time( 'mysql', true ),
 					'data'           => $json,
 				)

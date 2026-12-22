@@ -42,6 +42,31 @@ class Schema extends Module {
 		'SocialMediaPosting' => 'Social post',
 	);
 
+	/** setting => [ schema property, label ]. Shown only if filled in. */
+	const ORG_FACTS = array(
+		'org_desc'    => array( 'description', 'Short description' ),
+		'org_email'   => array( 'email', 'Email' ),
+		'org_phone'   => array( 'telephone', 'Phone' ),
+		'org_founded' => array( 'foundingDate', 'Founded, as year or YYYY-MM-DD' ),
+		'org_size'    => array( 'numberOfEmployees', 'People, such as 12 or 10-50' ),
+		'org_vat'     => array( 'vatID', 'VAT ID' ),
+		'org_tax'     => array( 'taxID', 'Tax ID' ),
+		'org_duns'    => array( 'duns', 'DUNS number' ),
+		'org_lei'     => array( 'leiCode', 'LEI code' ),
+		'org_iso'     => array( 'iso6523Code', 'ISO 6523 code' ),
+	);
+
+	/** setting => [ schema property, label ]. Each is a page that explains the policy. */
+	const ORG_POLICIES = array(
+		'policy_principles'  => array( 'publishingPrinciples', 'Publishing principles' ),
+		'policy_funding'     => array( 'ownershipFundingInfo', 'Ownership and funding' ),
+		'policy_feedback'    => array( 'actionableFeedbackPolicy', 'Feedback' ),
+		'policy_corrections' => array( 'correctionsPolicy', 'Corrections' ),
+		'policy_ethics'      => array( 'ethicsPolicy', 'Ethics' ),
+		'policy_diversity'   => array( 'diversityPolicy', 'Diversity' ),
+		'policy_staffing'    => array( 'diversityStaffingReport', 'Diversity staffing report' ),
+	);
+
 	public function front_hooks() {
 		add_action( 'wp_head', array( $this, 'print_graph' ), 5 );
 	}
@@ -103,6 +128,7 @@ class Schema extends Module {
 	}
 
 	public function settings() {
+		$fields = static fn( $map, $type ) => array_map( static fn( $id, $item ) => array( 'id' => $id, 'type' => $type, 'label' => $item[1], 'half' => 'text' === $type ), array_keys( $map ), $map );
 		return array(
 			array(
 				'tab'    => 'site',
@@ -111,9 +137,24 @@ class Schema extends Module {
 				'fields' => array(
 					array( 'id' => 'org_type', 'type' => 'select', 'label' => __( 'This site belongs to', 'rustseo' ), 'default' => 'org', 'options' => array( 'org' => __( 'An organization or business', 'rustseo' ), 'person' => __( 'A person', 'rustseo' ) ) ),
 					array( 'id' => 'org_name', 'type' => 'text', 'label' => __( 'Name', 'rustseo' ), 'help' => __( 'Leave empty to use the site name.', 'rustseo' ) ),
+					array( 'id' => 'org_alt_name', 'type' => 'text', 'label' => __( 'Other name or initials', 'rustseo' ) ),
+					array( 'id' => 'site_name', 'type' => 'text', 'label' => __( 'Site name in search results', 'rustseo' ), 'help' => __( 'Only if it differs from the name above.', 'rustseo' ) ),
+					array( 'id' => 'site_alt_name', 'type' => 'text', 'label' => __( 'Other name for the site', 'rustseo' ) ),
 					array( 'id' => 'org_legal', 'type' => 'text', 'label' => __( 'Legal name', 'rustseo' ), 'help' => __( 'Only if it differs from the name.', 'rustseo' ) ),
 					array( 'id' => 'org_logo', 'type' => 'image', 'label' => __( 'Logo or photo', 'rustseo' ), 'help' => __( 'Square, at least 112 by 112 pixels.', 'rustseo' ) ),
 				),
+			),
+			array(
+				'tab'       => 'site',
+				'title'     => __( 'More about the organization', 'rustseo' ),
+				'collapsed' => true,
+				'fields'    => $fields( self::ORG_FACTS, 'text' ),
+			),
+			array(
+				'tab'       => 'site',
+				'title'     => __( 'Pages that show how you work', 'rustseo' ),
+				'collapsed' => true,
+				'fields'    => $fields( self::ORG_POLICIES, 'posts' ),
 			),
 		);
 	}

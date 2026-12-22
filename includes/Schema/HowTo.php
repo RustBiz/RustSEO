@@ -18,6 +18,7 @@ class HowTo extends Piece {
 				'@id'              => $this->url() . '#howto' . ( $i ? '-' . ( $i + 1 ) : '' ),
 				'mainEntityOfPage' => $this->ref( '#webpage' ),
 				'name'             => $guide['name'] ?: $this->ctx->name(),
+				'description'      => $guide['description'] ?? '',
 				'totalTime'        => $guide['minutes'] ? 'PT' . $guide['minutes'] . 'M' : '',
 				'supply'           => array_map( static fn( $s ) => array( '@type' => 'HowToSupply', 'name' => $s ), $guide['supplies'] ),
 				'step'             => array_map( static fn( $s ) => array( '@type' => 'HowToStep', 'name' => $s['name'], 'text' => $s['text'] ?: $s['name'], 'image' => $s['image'] ), $guide['steps'] ),

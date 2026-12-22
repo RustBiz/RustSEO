@@ -51,6 +51,7 @@ class Editor extends Module {
 			'mode'       => $mode,
 			'kind'       => $kind,
 			'id'         => $id,
+			'published'  => 'post' === $kind && 'publish' === $ctx->object->post_status,
 			'fields'     => Fields::all( $kind, $id ),
 			'advanced'   => Fields::can_edit_advanced(),
 			'vars'       => $vars,

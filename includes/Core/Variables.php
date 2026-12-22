@@ -19,19 +19,31 @@ final class Variables {
 		'sep'              => 'Separator',
 		'excerpt'          => 'Excerpt or first lines',
 		'category'         => 'Main category',
+		'categories'       => 'All categories',
 		'tag'              => 'First tag',
+		'tags'             => 'All tags',
+		'type'             => 'Content type, such as Post',
+		'types'            => 'Content type, plural',
 		'author'           => 'Author name',
+		'author_bio'       => 'Author biography',
 		'date'             => 'Publish date',
 		'modified'         => 'Last updated date',
 		'year'             => 'Current year',
+		'month'            => 'Current month',
+		'day'              => 'Current day of the month',
+		'today'            => 'Today’s date',
 		'focus'            => 'Focus keyphrase',
 		'parent'           => 'Parent page title',
 		'term'             => 'Category, tag or term name',
+		'term_path'        => 'Term with the ones above it',
 		'term_description' => 'Term description',
 		'archive'          => 'Archive name',
 		'search'           => 'Search phrase',
 		'page'             => 'Page number, on page 2 and up',
 	);
+
+	/** Set when a tag that changes daily was used, so Repository keeps the page for one day only. */
+	public static $daily = false;
 
 	/** Every tag with its name. Add-ons add theirs with the filter. */
 	public static function labels() {
@@ -48,6 +60,10 @@ final class Variables {
 		$text   = preg_replace_callback(
 			'/%%([a-z_]+)(?::([\w-]+))?%%/i',
 			static function ( $m ) use ( $values, $context ) {
+				// %%terms:genre%% lists a taxonomy's terms.
+				if ( 'terms' === $m[1] && isset( $m[2] ) ) {
+					return isset( $context['post'] ) && is_taxonomy_viewable( $m[2] ) ? self::term_names( $context['post'], $m[2] ) : '';
+				}
 				// %%field:my_key%% reads a custom field. Protected (underscore) keys stay private.
 				if ( 'field' === $m[1] && isset( $m[2] ) ) {
 					$post = $context['post'] ?? null;
@@ -70,6 +86,17 @@ final class Variables {
 		return Settings::get( 'separator' ) ?: '-';
 	}
 
+	private static function term_names( $post, $taxonomy ) {
+		$terms = get_the_terms( $post, $taxonomy );
+		return is_array( $terms ) ? self::decode( implode( ', ', wp_list_pluck( $terms, 'name' ) ) ) : '';
+	}
+
+	/** A date value that is only right today. */
+	private static function today( $format ) {
+		self::$daily = true;
+		return wp_date( $format );
+	}
+
 	private static function decode( $text ) {
 		return html_entity_decode( wp_strip_all_tags( (string) $text ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
 	}
@@ -85,6 +112,9 @@ final class Variables {
 			'tagline'  => self::decode( get_bloginfo( 'description' ) ),
 			'sep'      => self::sep(),
 			'year'     => wp_date( 'Y' ),
+			'month'    => static fn() => self::today( 'F' ),
+			'day'      => static fn() => self::today( 'j' ),
+			'today'    => static fn() => self::today( (string) get_option( 'date_format' ) ),
 			'archive'  => self::decode( $context['archive'] ?? '' ),
 			'search'   => static fn() => get_search_query( false ),
 			'page'     => static function () use ( $context ) {
@@ -93,6 +123,11 @@ final class Variables {
 				return $page > 1 ? sprintf( __( 'Page %d', 'rustseo' ), $page ) : '';
 			},
 		);
+		$type = get_post_type_object( $post->post_type ?? $context['type'] ?? '' );
+		if ( $type ) {
+			$values['type']  = self::decode( $type->labels->singular_name );
+			$values['types'] = self::decode( $type->labels->name );
+		}
 		if ( $post ) {
 			$values += array(
 				'title'    => self::decode( $post->post_title ),
@@ -102,6 +137,9 @@ final class Variables {
 					$tags = get_the_terms( $post, 'post_tag' );
 					return is_array( $tags ) ? self::decode( $tags[0]->name ) : '';
 				},
+				'categories' => static fn() => self::term_names( $post, self::main_taxonomy( $post->post_type ) ),
+				'tags'       => static fn() => self::term_names( $post, 'post_tag' ),
+				'author_bio' => static fn() => Text::clip( Text::plain( get_the_author_meta( 'description', $post->post_author ) ) ),
 				'author'   => static fn() => get_the_author_meta( 'display_name', $post->post_author ),
 				'date'     => static fn() => get_the_date( '', $post ),
 				'modified' => static fn() => get_the_modified_date( '', $post ),
@@ -112,11 +150,13 @@ final class Variables {
 		if ( $term ) {
 			$values['term']             = self::decode( $term->name );
 			$values['title']            = $values['term'];
+			$values['term_path']        = static fn() => self::decode( implode( ' ' . self::sep() . ' ', array_map( static fn( $id ) => get_term( $id )->name ?? '', array_merge( array_reverse( get_ancestors( $term->term_id, $term->taxonomy, 'taxonomy' ) ), array( $term->term_id ) ) ) ) );
 			$values['term_description'] = Text::clip( Text::plain( $term->description ) );
 		}
 		if ( $user ) {
 			$values['author'] = $user->display_name;
 			$values['title']  = $user->display_name;
+			$values['author_bio'] = Text::clip( Text::plain( $user->description ) );
 		}
 		return apply_filters( 'rustseo_variables', $values, $context );
 	}

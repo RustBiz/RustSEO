@@ -47,7 +47,7 @@
 			String( html || '' )
 				.replace( /<(script|style|noscript|svg)\b[\s\S]*?<\/\1>/gi, ' ' )
 				.replace( /<!--[\s\S]*?-->/g, '' )
-				.replace( /\[\/?[a-z][\w-]*(?:\s[^\]]*)?\]/gi, ' ' )
+				.replace( /\[\/?[a-z][\w-]*(?:\s+[\w-]+\s*=[^\]]*)?\s*\/?\]/gi, ' ' ) // Shortcodes, but not [ordinary words in brackets].
 				.replace( /<\/?(p|div|h[1-6]|li|ul|ol|br|tr|td|th|figure|figcaption|blockquote|details|summary)\b[^>]*>/gi, '\n' )
 				.replace( /<[^>]+>/g, '' )
 		).replace( /[ \t\u00a0]+/g, ' ' ).replace( /\s*\n\s*/g, '\n' ).trim();
@@ -56,9 +56,11 @@
 	const wordsOf = ( text ) => String( text || '' ).toLowerCase().replace( /[’‘]/g, "'" ).match( /[\p{L}\p{N}]+(?:['-][\p{L}\p{N}]+)*/gu ) || [];
 
 	const ABBR = /\b(mr|mrs|ms|dr|st|vs|etc|e\.g|i\.e|inc|ltd|co|no|approx|dept|est|jr|sr|a\.m|p\.m|u\.s)\.$/i;
+	/** Hand-typed list markers start a new point even with no full stop before them. */
+	const MARKER = /\s+(?=[\u2022\u25AA\u25BA\u2192\u2713\u2714\u2705\u2611\u279C\u27A1\u2B50])/;
 	function sentencesOf( text ) {
 		const out = [];
-		for ( const line of text.split( '\n' ) ) {
+		for ( const line of text.split( '\n' ).flatMap( ( l ) => l.split( MARKER ) ) ) {
 			let buffer = '';
 			for ( const part of line.split( /(?<=[.!?。！？]["”’)]?)\s+/ ) ) {
 				buffer += ( buffer ? ' ' : '' ) + part;
@@ -131,12 +133,13 @@
 				const host = ( /^(?:https?:)?\/\/([^/?#]+)/i.exec( l.href ) || [] )[ 1 ];
 				return { ...l, internal: ! host || host === homeHost };
 			} );
+		const anchors = [ ...html.matchAll( /<a\s[^>]*href=[^>]*>([\s\S]*?)<\/a>/gi ) ].map( ( m ) => plain( m[ 1 ] ) ).filter( Boolean );
 		const paragraphs = ( html.match( /<p\b[^>]*>[\s\S]*?<\/p>/gi ) || [] ).map( plain ).filter( Boolean );
 		const phrases = String( paper.focus || '' ).split( ',' ).map( ( s ) => s.trim() ).filter( Boolean );
 		const images = ( html.match( /<img\b[^>]*>/gi ) || [] ).map( ( t ) => ( { alt: attr( t, 'alt' ), key: attr( t, 'src' ) } ) );
 		const match = matcher( phrases[ 0 ] || '' );
 		return {
-			paper, html, text, body, links, phrases, match, images,
+			paper, html, text, body, links, anchors, phrases, match, images,
 			phrase: phrases[ 0 ] || '',
 			alts: judgeAlts( images, match ),
 			words: wordsOf( text ),
@@ -201,7 +204,9 @@
 	const result = ( score, text ) => ( { score, text } );
 
 	const SEO_CHECKS = [
-		{ id: 'keyphrase', weight: 10, run: ( c ) => c.phrase
+		{ id: 'keyphrase', weight: 10, run: ( c ) => c.phrase && wordsOf( c.phrase ).every( ( w ) => STOP.has( w ) )
+			? result( 0.2, __( 'The keyphrase only has common words like “the” or “how”. Add what the page is about.', 'rustseo' ) )
+			: c.phrase
 			? ( c.match.stems.length > 6 ? result( 0.5, __( 'The keyphrase is long. Four words or fewer is easier to match to real searches.', 'rustseo' ) ) : result( 1, __( 'A focus keyphrase is set.', 'rustseo' ) ) )
 			: result( 0, __( 'Add a focus keyphrase: the words someone would type to find this page.', 'rustseo' ) ) },
 
@@ -292,6 +297,13 @@
 
 		{ id: 'outbound', weight: 2, run: ( c ) => c.paper.isTerm ? null : c.links.some( ( l ) => ! l.internal ) ? result( 1, __( 'Links out to another site.', 'rustseo' ) ) : result( 0.4, __( 'No links to other sites. A good source helps readers and backs up what you say.', 'rustseo' ) ) },
 
+		{ id: 'competing', weight: 2, run( c ) {
+			// A link named exactly after this page's topic tells search engines the answer is over there.
+			const size = c.match.stems.length;
+			const rival = c.phrase && c.anchors.find( ( a ) => c.match.count( a ) && stemsOf( a ).filter( ( w ) => ! STOP.has( w ) ).length <= size );
+			return rival ? result( 0.3, sprintf( __( 'The link “%s” uses this page’s keyphrase to point somewhere else. Word it differently.', 'rustseo' ), rival ) ) : null;
+		} },
+
 		{ id: 'images', weight: 1, run: ( c ) => c.paper.isTerm || c.images.length || c.paper.image ? null : result( 0.3, __( 'No images on the page.', 'rustseo' ) ) },
 		...[ 'missing', 'length', 'duplicate', 'stuffing', 'prefix' ].map( ( id ) => ( {
 			id: 'alt-' + id, weight: id === 'missing' ? 4 : 1, run( c ) {
@@ -309,10 +321,10 @@
 
 	/* ---------- Readability checks ---------- */
 
-	const TRANSITIONS = /\b(above all|accordingly|additionally|after all|afterward|afterwards|also|although|as a result|as well as|at first|at last|because|besides|but|by contrast|consequently|conversely|despite|due to|earlier|equally|especially|even so|even though|eventually|finally|first|firstly|for example|for instance|for this reason|furthermore|hence|however|in addition|in conclusion|in contrast|in fact|in other words|in short|in summary|indeed|instead|later|lastly|likewise|meanwhile|moreover|most importantly|nevertheless|next|nonetheless|not only|notably|on the other hand|otherwise|overall|provided that|rather|second|secondly|similarly|since|so that|so|soon|still|such as|that is|then|therefore|third|thirdly|though|thus|to sum up|unless|unlike|until|whereas|while|yet)\b/i;
+	const TRANSITIONS = /\b(above all|accordingly|additionally|after all|after that|afterward|afterwards|along with|also|alternatively|although|another|apart from|as a result|as long as|as soon as|as well as|at first|at last|at least|at the same time|basically|because|before|besides|by comparison|but|by contrast|consequently|conversely|despite|due to|earlier|equally|especially|even if|even so|even though|even when|eventually|finally|first|firstly|for example|for instance|for this reason|further|furthermore|generally|hence|however|if|in addition|in case|in detail|including|in particular|in conclusion|in contrast|in fact|in other words|in short|in summary|indeed|instead|later|lastly|likewise|mainly|meanwhile|moreover|most importantly|nevertheless|next|nonetheless|not only|notably|note that|of course|on the contrary|on the other hand|once|otherwise|overall|particularly|previously|provided that|rather|second|secondly|similarly|since|so that|so|soon|specifically|still|such as|that is|then|therefore|third|thirdly|though|thus|to sum up|unless|unlike|until|usually|when|whenever|whereas|wherever|whether|while|yet)\b/i;
 	const IRREGULAR = 'been|born|bought|brought|built|caught|chosen|cut|done|drawn|driven|eaten|fed|felt|found|forgotten|given|grown|held|hidden|kept|known|laid|led|left|lost|made|meant|met|paid|put|read|run|said|seen|sent|set|shown|sold|spent|spoken|stolen|taken|taught|thought|thrown|told|understood|won|worn|written';
-	const PASSIVE = new RegExp( `\\b(?:am|is|are|was|were|be|been|being|gets?|got)\\s+(?:\\w+ly\\s+|not\\s+|never\\s+|also\\s+|often\\s+)?(?:\\w{2,}ed|${ IRREGULAR })\\b`, 'i' );
-	const NOT_PASSIVE = /\b(?:is|are|was|were|be|been|being|am)\s+(?:\w+ly\s+)?(?:tired|excited|interested|red|need|indeed|bed|shed|seed|feed|speed|hundred|married|worried|scared|pleased|bored|limited|advanced|related|located)\b/i;
+	const PASSIVE = new RegExp( `(?:\\b(?:am|is|are|was|were|be|been|being|gets?|got)|\\b(?:it|that|they|we|you)['’](?:s|re))\\s+(?:(?:\\w+ly|not|never|also|often|now|still|always|already|just|then|even|well)\\s+){0,2}(?:\\w{2,}ed|${ IRREGULAR })\\b`, 'i' );
+	const NOT_PASSIVE = /(?:\b(?:is|are|was|were|be|been|being|am|gets?|got)|['’](?:s|re))\s+(?:\w+ly\s+|not\s+|now\s+|also\s+)?(?:tired|excited|interested|need|indeed|bed|shed|seed|feed|speed|hundred|married|worried|scared|pleased|bored|limited|advanced|related|located|supposed|used to|based|required|stuck|packed|detailed|dedicated|experienced|allowed to|done|excluded|red)\b/i;
 
 	function syllables( word ) {
 		word = word.replace( /[^a-z]/g, '' );
