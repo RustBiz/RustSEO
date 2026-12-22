@@ -6,7 +6,7 @@ defined( 'ABSPATH' ) || exit;
 /** Custom tables. Bump VERSION after changing the SQL and dbDelta applies it. */
 final class Database {
 
-	const VERSION = '1';
+	const VERSION = '2';
 
 	public static function table( $name ) {
 		global $wpdb;
@@ -87,7 +87,6 @@ final class Database {
   cornerstone tinyint(1) NOT NULL DEFAULT 0,
   score smallint(5) unsigned DEFAULT NULL,
   readability smallint(5) unsigned DEFAULT NULL,
-  inbound int(10) unsigned NOT NULL DEFAULT 0,
   version varchar(40) NOT NULL DEFAULT '',
   updated datetime DEFAULT NULL,
   data longtext NOT NULL,

@@ -2,7 +2,7 @@
 /**
  * End-to-end tests against a THROWAWAY WordPress install.
  *
- *   php tests/run.php /path/to/wordpress
+ *   php tests/run.php /path/to/wordpress [--uninstall]
  *
  * WARNING: this adds and deletes content and settings. Never point it at a real
  * site. It refuses to run unless the site address is localhost.
@@ -68,7 +68,7 @@ global $wpdb;
 foreach ( get_posts( array( 'post_type' => array( 'post', 'page' ), 'post_status' => 'any,trash', 'numberposts' => -1 ) ) as $p ) {
 	wp_delete_post( $p->ID, true );
 }
-foreach ( array( 'redirects', 'notfound', 'indexables' ) as $t ) {
+foreach ( array( 'redirects', 'notfound', 'indexables', 'keyphrases', 'links' ) as $t ) {
 	$wpdb->query( 'DELETE FROM ' . Database::table( $t ) );
 }
 foreach ( get_terms( array( 'taxonomy' => 'category', 'hide_empty' => false, 'exclude' => array( 1 ) ) ) as $t ) {
@@ -243,6 +243,49 @@ test( 'works without readable addresses', str_starts_with( json_decode( fetch( '
 update_option( 'permalink_structure', '/%postname%/' );
 fresh();
 
+section( 'Keyphrases, links and scores' );
+$focus = static fn( $id, $text ) => Fields::save( 'post', $id, array( 'focus' => $text ) );
+$rival = wp_insert_post( array( 'post_title' => 'Hen care', 'post_status' => 'publish', 'post_content' => 'Hens lay eggs. A coop keeps hens dry. <a href="/raising-hens/">Raising hens</a> <a href="https://example.com/">Out</a>' ) );
+$focus( $article, 'Backyard  Hens, chicken coop' );
+$focus( $rival, '"backyard hens"' );
+$found = static fn( $phrase ) => array_column( rest( 'GET', '/rustseo/v1/keyphrase', array( 'focus' => $phrase, 'id' => $article ) )->data, 'id' );
+test( 'a shared main keyphrase is found', array( $rival ) === $found( 'BACKYARD HENS' ), $found( 'BACKYARD HENS' ) );
+test( 'related keyphrases do not clash', array() === $found( 'chicken coop' ) );
+wp_update_post( array( 'ID' => $rival, 'post_status' => 'draft' ) );
+test( 'drafts do not count', array() === $found( 'backyard hens' ) );
+wp_update_post( array( 'ID' => $rival, 'post_status' => 'publish' ) );
+test( 'internal links are counted', 1 === \RustSEO\Modules\Links::inbound( array( $article ) )[ $article ] );
+$orphans = array_column( rest( 'GET', '/rustseo/v1/links/orphans' )->data['rows'], 'id' );
+test( 'orphans are the pages nothing links to', in_array( $rival, $orphans, true ) && ! in_array( $article, $orphans, true ) );
+$cars = wp_insert_post( array( 'post_title' => 'Engine oil', 'post_status' => 'publish', 'post_content' => 'Change the oil filter in your truck every year.' ) );
+$ideas = array_column( rest( 'POST', '/rustseo/v1/links/suggest', array( 'post_id' => 0, 'text' => 'A dry coop for hens that lay eggs' ) )->data, 'id' );
+test( 'suggestions are on topic', $rival === ( $ideas[0] ?? 0 ) && ! in_array( $cars, $ideas, true ), $ideas );
+$batch = rest( 'GET', '/rustseo/v1/audit' )->data;
+$paper = array_column( $batch['rows'], null, 'id' )[ $article ];
+test( 'the site check sends text and rivals', str_contains( $paper['content'], 'dry coop' ) && $rival === ( $paper['duplicates'][0]['id'] ?? 0 ) );
+fetch( '/raising-hens/' );
+$before = $rows();
+rest( 'POST', '/rustseo/v1/audit', array( 'scores' => array( array( 'id' => $article, 'score' => 81, 'readability' => 64 ) ) ) );
+test( 'scores are saved without rebuilding the page', 1 === $before && 1 === $rows() && '81' === Fields::get( 'post', $article, 'score' ) );
+$list = static fn( $filter ) => array_column( rest( 'GET', '/rustseo/v1/content', array( 'filter' => $filter ) )->data['rows'], 'id' );
+test( 'content filters', array( $article ) === $list( 'good' ) && ! in_array( $article, $list( 'nofocus' ), true ) && in_array( $cars, $list( 'unscored' ), true ) );
+$edit = rest( 'POST', '/rustseo/v1/content', array( 'id' => $cars, 'fields' => array( 'title' => 'Oil %%sep%% basics' ) ) );
+test( 'bulk editing', 'Oil | basics' === ( $edit->data['auto']['title'] ?? '' ), $edit->data );
+wp_trash_post( $rival );
+test( 'removed pages stop counting', 0 === \RustSEO\Modules\Links::inbound( array( $article ) )[ $article ] );
+
+section( 'Images' );
+$pixel = wp_upload_bits( 'IMG_1234.png', null, base64_decode( 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==' ) );
+$image = wp_insert_attachment( array( 'post_mime_type' => 'image/png', 'post_title' => 'x' ), $pixel['file'] );
+$uses  = wp_insert_post( array( 'post_title' => 'Uses it', 'post_status' => 'publish', 'post_content' => wp_slash( '<!-- wp:image {"id":' . $image . '} --><figure class="wp-block-image"><img src="a.png" alt="" class="wp-image-' . $image . '"/></figure><!-- /wp:image --><img class="wp-image-' . $image . '" alt="Kept"><img class="wp-image-' . $image . '9" alt="">' ) ) );
+test( 'images are listed', in_array( $image, array_column( rest( 'GET', '/rustseo/v1/images' )->data['rows'], 'id' ), true ) );
+rest( 'POST', '/rustseo/v1/images', array( 'id' => $image, 'alt' => 'A "red" hen' ) );
+test( 'pages are left alone unless asked', str_contains( get_post( $uses )->post_content, 'alt="" class' ) );
+$filled = rest( 'POST', '/rustseo/v1/images', array( 'id' => $image, 'alt' => 'A "red" hen', 'fill' => true ) );
+$html   = get_post( $uses )->post_content;
+test( 'only empty alt text for that image is filled', 1 === $filled->data['pages'] && 1 === substr_count( $html, 'A &quot;red&quot; hen' ) && str_contains( $html, 'alt="Kept"' ) && str_contains( $html, '<!-- wp:image {"id":' . $image . '} -->' ), $html );
+wp_delete_attachment( $image, true );
+
 section( 'Permissions' );
 $ids = array();
 foreach ( array( 'author', 'editor', 'rustseo_editor', 'rustseo_manager' ) as $role ) {
@@ -251,6 +294,8 @@ foreach ( array( 'author', 'editor', 'rustseo_editor', 'rustseo_manager' ) as $r
 $can = static fn( $role, $method, $path, $data = array() ) => rest( $method, $path, $data, $ids[ $role ] ?? 0 )->code < 400;
 test( 'settings: manager yes, others no', $can( 'rustseo_manager', 'GET', '/rustseo/v1/settings' ) && ! $can( 'rustseo_editor', 'GET', '/rustseo/v1/settings' ) && ! $can( 'editor', 'GET', '/rustseo/v1/settings' ) && ! $can( 'nobody', 'GET', '/rustseo/v1/settings' ) );
 test( 'redirects: SEO Editor yes, Editor no', $can( 'rustseo_editor', 'GET', '/rustseo/v1/redirects' ) && ! $can( 'editor', 'GET', '/rustseo/v1/redirects' ) );
+rest( 'POST', '/rustseo/v1/audit', array( 'scores' => array( array( 'id' => $article, 'score' => 1 ) ) ), $ids['author'] );
+test( 'authors cannot score or list other posts', '81' === Fields::get( 'post', $article, 'score' ) && ! $can( 'author', 'GET', '/rustseo/v1/audit' ) && ! $can( 'author', 'GET', '/rustseo/v1/content' ) && ! $can( 'author', 'GET', '/rustseo/v1/images' ) );
 test( '.htaccess: only administrators', ! $can( 'rustseo_manager', 'GET', '/rustseo/v1/htaccess' ) && 200 === rest( 'GET', '/rustseo/v1/htaccess' )->code );
 $own = wp_insert_post( array( 'post_title' => 'Mine', 'post_status' => 'publish', 'post_author' => $ids['author'] ) );
 rest( 'POST', "/wp/v2/posts/$own", array( 'rustseo' => array( 'title' => 'My title', 'canonical' => 'https://evil.test/' ) ), $ids['author'] );
@@ -279,4 +324,14 @@ foreach ( $ids as $id ) {
 delete_option( 'rustseo' );
 Repository::expire_all();
 echo "\n$pass passed, $fail failed\n";
+
+if ( in_array( '--uninstall', $argv, true ) ) {
+	// Leaves the test site without RustSEO data. Reactivate the plugin afterwards.
+	define( 'WP_UNINSTALL_PLUGIN', 'rustseo/rustseo.php' );
+	define( 'RUSTSEO_DELETE_DATA', true );
+	include dirname( __DIR__ ) . '/uninstall.php';
+	$left = (int) $wpdb->get_var( "SELECT COUNT(*) FROM $wpdb->postmeta WHERE meta_key LIKE '%rustseo%'" ) + (int) $wpdb->get_var( "SELECT COUNT(*) FROM $wpdb->termmeta WHERE meta_key LIKE '%rustseo%'" ) + (int) $wpdb->get_var( "SELECT COUNT(*) FROM $wpdb->options WHERE option_name LIKE 'rustseo%'" ) + count( $wpdb->get_col( "SHOW TABLES LIKE '%rustseo%'" ) );
+	test( 'uninstalling removes everything', 0 === $left && ! get_role( 'rustseo_manager' ), $left );
+	echo "uninstall: " . ( $left ? 'FAILED' : 'clean' ) . "\n";
+}
 exit( $fail ? 1 : 0 );

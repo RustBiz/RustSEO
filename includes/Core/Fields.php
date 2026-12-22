@@ -83,7 +83,12 @@ final class Fields {
 				update_metadata( $kind, $id, self::PREFIX . $field, wp_slash( $value ) );
 			}
 		}
-		do_action( 'rustseo_fields_saved', $kind, $id );
+		// Scores change nothing a visitor sees, so they don't make stored pages stale.
+		if ( array_diff( array_keys( $values ), array( 'score', 'readability' ) ) ) {
+			do_action( 'rustseo_fields_saved', $kind, $id );
+		} else {
+			do_action( 'rustseo_scores_saved', $kind, $id );
+		}
 	}
 
 	private static function sanitize( $type, $value ) {

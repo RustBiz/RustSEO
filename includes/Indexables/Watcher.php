@@ -23,6 +23,7 @@ final class Watcher {
 			add_action( $hook, array( self::class, 'post_meta' ), 10, 3 );
 		}
 		add_action( 'rustseo_fields_saved', static fn( $kind, $id ) => Repository::forget( $kind, $id ), 10, 2 );
+		add_action( 'rustseo_scores_saved', array( Repository::class, 'refresh_scores' ), 10, 2 );
 		add_action( 'post_updated', array( self::class, 'post_updated' ), 10, 3 );
 		foreach ( array( 'edited_term', 'delete_term', 'profile_update', 'deleted_user', 'rustseo_settings_saved' ) as $hook ) {
 			add_action( $hook, array( Repository::class, 'expire_all' ), 10, 0 );

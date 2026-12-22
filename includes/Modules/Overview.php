@@ -30,9 +30,17 @@ class Overview extends Module {
 				'hidden'      => $count( 'noindex', "m.meta_value = '1'" ),
 				'description' => $count( 'description', "m.meta_value <> ''" ),
 				'redirects'   => (int) $wpdb->get_var( "SELECT COUNT(*) FROM $redirect" ),
+				'orphans'     => Links::orphans( 0, true ),
 				'notfound'    => (int) $wpdb->get_var( "SELECT COUNT(*) FROM $notfound" ),
 			),
-			'checks' => $this->checks(),
+			'scores' => array(
+				'good' => $count( 'score', 'm.meta_value + 0 >= 70' ),
+				'ok'   => $count( 'score', 'm.meta_value + 0 >= 40 AND m.meta_value + 0 < 70' ),
+				'poor' => $count( 'score', 'm.meta_value IS NOT NULL AND m.meta_value + 0 < 40' ),
+				'none' => $count( 'score', 'm.meta_value IS NULL' ),
+			),
+			'unread' => Links::unread(),
+			'checks' => $this->checks( $count( 'focus', 'm.meta_value IS NULL' ) ),
 		);
 		// phpcs:enable
 	}
@@ -56,7 +64,7 @@ class Overview extends Module {
 	 * Site-wide problems worth fixing, worst first. status: bad | warn | good.
 	 * Add your own with the `rustseo_site_checks` filter.
 	 */
-	private function checks() {
+	private function checks( $no_focus ) {
 		$checks = array();
 		$add    = static function ( $ok, $bad_status, $good, $bad, $link = '', $action = '' ) use ( &$checks ) {
 			$checks[] = $ok ? array( 'status' => 'good', 'text' => $good ) : array( 'status' => $bad_status, 'text' => $bad, 'link' => $link, 'action' => $action );
@@ -80,6 +88,15 @@ class Overview extends Module {
 		$add( (bool) Settings::get( 'org_logo' ), 'warn', __( 'A logo is set for search results.', 'rustseo' ), __( 'No logo is set, so search engines have to guess one.', 'rustseo' ), '#/settings/site', __( 'Add logo', 'rustseo' ) );
 		$add( (bool) Settings::get( 'og_image' ), 'warn', __( 'A fallback share image is set.', 'rustseo' ), __( 'Pages without a picture will share without one.', 'rustseo' ), '#/settings/social', __( 'Add image', 'rustseo' ) );
 		$add( (bool) Settings::get( 'sitemap_on' ), 'warn', __( 'The XML sitemap is published.', 'rustseo' ), __( 'The XML sitemap is off.', 'rustseo' ), '#/settings/sitemaps', __( 'Turn on', 'rustseo' ) );
+		$add(
+			0 === $no_focus,
+			'warn',
+			__( 'Every page has a focus keyphrase.', 'rustseo' ),
+			/* translators: %d: number of pages */
+			sprintf( _n( '%d page has no focus keyphrase.', '%d pages have no focus keyphrase.', $no_focus, 'rustseo' ), $no_focus ),
+			'#/content/nofocus',
+			__( 'Fill in', 'rustseo' )
+		);
 
 		$checks = apply_filters( 'rustseo_site_checks', $checks );
 		$rank   = array( 'bad' => 0, 'warn' => 1, 'good' => 2 );

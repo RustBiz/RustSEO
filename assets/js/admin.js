@@ -15,6 +15,7 @@
 	RustSEO.registerView = ( view ) => views.push( view );
 	RustSEO.go = ( path ) => { window.location.hash = '/' + path; };
 
+	/* Views are listed by `order`; leave gaps so others can slot in. */
 	const parse = () => {
 		const [ id, ...rest ] = window.location.hash.replace( /^#\/?/, '' ).split( '/' );
 		return { id: id || 'overview', path: rest.join( '/' ) };

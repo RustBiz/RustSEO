@@ -7,7 +7,7 @@
 ( function ( wp ) {
 	'use strict';
 	const { createElement: h, useState, useEffect, useRef, useId } = wp.element;
-	const { __, sprintf } = wp.i18n;
+	const { __, _n, sprintf } = wp.i18n;
 	const RustSEO = ( window.RustSEO = window.RustSEO || {} );
 
 	/** REST call under rustseo/v1. */
@@ -166,6 +166,45 @@
 			open && h( 'div', { className: 'rseo-section-body' }, children ) );
 	}
 
+	const { grade } = RustSEO.analysis;
+	const GRADES = { good: __( 'Good', 'rustseo' ), ok: __( 'Needs work', 'rustseo' ), poor: __( 'Poor', 'rustseo' ), none: __( 'Not checked', 'rustseo' ) };
+
+	/** Traffic light with a shape and a word too, so it never relies on colour alone. */
+	function Score( { value, label } ) {
+		const g = grade( value );
+		return h( 'span', { className: 'rseo-score ' + g }, label && h( 'span', { className: 'rseo-score-label' }, label ), g === 'none' ? GRADES.none : h( 'b', null, value ), g !== 'none' && h( 'span', null, GRADES[ g ] ) );
+	}
+
+	/** Problems first; what is already fine folds away. */
+	function CheckList( { items } ) {
+		const [ all, setAll ] = useState( false );
+		const todo = items.filter( ( i ) => i.status !== 'good' );
+		const done = items.filter( ( i ) => i.status === 'good' );
+		const list = ( rows ) => h( 'ul', { className: 'rseo-checks is-tight' }, rows.map( ( i ) => h( 'li', { key: i.id, className: i.status }, h( 'span', null, i.text ) ) ) );
+		return h( 'div', null,
+			todo.length > 0 && list( todo ),
+			done.length > 0 && h( 'button', { type: 'button', className: 'rseo-link', 'aria-expanded': all, onClick: () => setAll( ! all ) }, all ? __( 'Hide what’s fine', 'rustseo' ) : sprintf( _n( 'Show %d that’s fine', 'Show %d that are fine', done.length, 'rustseo' ), done.length ) ),
+			all && list( done ) );
+	}
+
+	/** Copies text, then says so. */
+	function CopyButton( { text } ) {
+		const [ done, setDone ] = useState( false );
+		const copy = () => {
+			const ok = () => { setDone( true ); setTimeout( () => setDone( false ), 1500 ); };
+			if ( navigator.clipboard ) {
+				navigator.clipboard.writeText( text ).then( ok, () => {} );
+				return;
+			}
+			// Sites without HTTPS have no clipboard API.
+			const area = document.body.appendChild( Object.assign( document.createElement( 'textarea' ), { value: text } ) );
+			area.select();
+			document.execCommand( 'copy' ) && ok();
+			area.remove();
+		};
+		return h( 'button', { type: 'button', className: 'rseo-link', onClick: copy }, done ? __( 'Copied', 'rustseo' ) : __( 'Copy link', 'rustseo' ) );
+	}
+
 	const Notice = ( { kind = 'info', children } ) => h( 'div', { className: 'rseo-notice ' + kind, role: kind === 'poor' ? 'alert' : 'status' }, children );
 
 	/** Load data once. Returns [ data, error, reload ]. Old data stays up while reloading. */
@@ -196,5 +235,5 @@
 		setTimeout( () => URL.revokeObjectURL( a.href ), 1000 );
 	}
 
-	RustSEO.ui = { api, fill, clip, pixels, TITLE_MAX, DESC_MAX, Text, Select, Toggle, Template, ImageInput, SearchPreview, SocialPreview, Section, Notice, Pager, useApi, download };
+	RustSEO.ui = { api, fill, clip, pixels, TITLE_MAX, DESC_MAX, Text, Select, Toggle, Template, ImageInput, SearchPreview, SocialPreview, Section, Notice, Score, CheckList, CopyButton, Pager, useApi, download };
 } )( window.wp );

@@ -6,15 +6,19 @@
  *   fields  the saved SEO fields, as strings
  *   set     ( name, value ) => void
  *
+ * The panel also keeps window.RustSEO.scores up to date, which each home saves
+ * in its own way.
+ *
  * TO ADD A SECTION: write a component taking the same props as SearchFields and
  * add it to SECTIONS. From another plugin: RustSEO.editorSections.push( ... )
  * before this panel opens.
  */
 ( function ( wp ) {
 	'use strict';
-	const { createElement: h, useState, useEffect, createRoot } = wp.element;
-	const { __ } = wp.i18n;
-	const { fill, clip, pixels, TITLE_MAX, DESC_MAX, Text, Select, Toggle, Template, ImageInput, SearchPreview, SocialPreview, Section, Notice } = window.RustSEO.ui;
+	const { createElement: h, useState, useEffect, useRef, createRoot } = wp.element;
+	const { __, _n, sprintf } = wp.i18n;
+	const { analysis } = window.RustSEO;
+	const { fill, clip, pixels, TITLE_MAX, DESC_MAX, Text, Select, Toggle, Template, ImageInput, SearchPreview, SocialPreview, Section, Notice, Score, CheckList, CopyButton, api } = window.RustSEO.ui;
 	const cfg = window.rustseoEditor;
 
 	const TAGS = {
@@ -95,9 +99,51 @@
 		);
 	}
 
-	/** [ title, component, open at first ] */
+	/** SEO and readability results, worst first, then wording suggestions. */
+	function ContentChecks( { report, words, duplicates } ) {
+		if ( ! report ) { return null; }
+		const { seo, readability, extra, stats } = report;
+		return h( wp.element.Fragment, null,
+			h( 'p', { className: 'rseo-help' }, sprintf( _n( '%d word', '%d words', stats.words, 'rustseo' ), stats.words ), ' · ', sprintf( _n( '%d minute to read', '%d minutes to read', stats.minutes, 'rustseo' ), stats.minutes ) ),
+			h( 'h4', null, h( Score, { value: seo.score, label: __( 'SEO', 'rustseo' ) } ) ),
+			h( CheckList, { items: seo.items } ),
+			duplicates.length > 0 && h( 'p', null, duplicates.map( ( d ) => d.edit && h( 'a', { key: d.id, href: d.edit, target: '_blank', rel: 'noreferrer' }, sprintf( __( 'Open “%s”', 'rustseo' ), d.title ) ) ) ),
+			extra.map( ( e ) => h( 'div', { key: e.phrase }, h( 'h4', null, h( Score, { value: e.score, label: e.phrase } ) ), h( CheckList, { items: e.items } ) ) ),
+			cfg.checks.readability && cfg.kind === 'post' && h( wp.element.Fragment, null,
+				h( 'h4', null, h( Score, { value: readability.score, label: __( 'Readability', 'rustseo' ) } ) ),
+				readability.score === null ? h( 'p', { className: 'rseo-help' }, __( 'Write a few sentences and this will start scoring.', 'rustseo' ) ) : h( CheckList, { items: readability.items } ) ),
+			cfg.checks.inclusive && h( wp.element.Fragment, null,
+				h( 'h4', null, __( 'Inclusive language', 'rustseo' ) ),
+				words.length ? h( 'ul', { className: 'rseo-checks is-tight' }, words.map( ( w ) => h( 'li', { key: w.phrase, className: 'ok' }, h( 'span', null, '“' + w.phrase + '” ', w.count > 1 && `(${ w.count }) `, __( 'Consider:', 'rustseo' ) + ' ' + w.instead ) ) ) ) : h( 'p', { className: 'rseo-help' }, __( 'Nothing to point out.', 'rustseo' ) ) )
+		);
+	}
+
+	/** Pages worth linking to, refreshed when the text settles. */
+	function LinkIdeas( { live, fields } ) {
+		const [ ideas, setIdeas ] = useState( null );
+		const [ error, setError ] = useState( '' );
+		const text = `${ live.title } ${ fields.focus } ${ plain( live.content ) }`;
+		useEffect( () => {
+			let on = true;
+			const timer = setTimeout( () => api( '/links/suggest', { post_id: cfg.id, text } ).then( ( r ) => { on && setIdeas( r ); on && setError( '' ); }, ( e ) => on && setError( e.message ) ), ideas ? 2500 : 0 );
+			return () => { on = false; clearTimeout( timer ); };
+		}, [ text ] );
+		if ( error ) { return h( Notice, { kind: 'poor' }, error ); }
+		if ( ! ideas ) { return h( 'p', { className: 'rseo-help' }, __( 'Looking for related pages…', 'rustseo' ) ); }
+		const content = live.content || '';
+		const linked = ( url ) => [ url, url.replace( cfg.home, '' ) ].some( ( u ) => u.length > 1 && ( content.includes( `href="${ u }"` ) || content.includes( `href="${ u.replace( /\/$/, '' ) }"` ) ) );
+		const fresh = ideas.filter( ( i ) => ! linked( i.url ) );
+		if ( ! fresh.length ) { return h( 'p', { className: 'rseo-help' }, __( 'No related pages to suggest yet. Suggestions come from your published pages.', 'rustseo' ) ); }
+		return h( 'ul', { className: 'rseo-links' }, fresh.map( ( i ) => h( 'li', { key: i.id },
+			h( 'a', { href: i.url, target: '_blank', rel: 'noreferrer' }, i.title ), i.cornerstone && h( 'span', { className: 'rseo-tag' }, __( 'Cornerstone', 'rustseo' ) ), i.inbound === 0 && h( 'span', { className: 'rseo-tag' }, __( 'Nothing links here', 'rustseo' ) ),
+			h( CopyButton, { text: i.url } ) ) ) );
+	}
+
+	/** [ title, component, open at first, posts only ] */
 	const SECTIONS = ( window.RustSEO.editorSections = [
 		[ __( 'Search results', 'rustseo' ), SearchFields, true ],
+		[ __( 'Content checks', 'rustseo' ), ContentChecks, true ],
+		[ __( 'Link ideas', 'rustseo' ), LinkIdeas, false, true ],
 		[ __( 'Sharing', 'rustseo' ), SocialFields, false ],
 		[ __( 'Advanced', 'rustseo' ), AdvancedFields, false ],
 	] );
@@ -117,9 +163,39 @@
 			title: fill( fields.title || cfg.templates.title, vars ),
 			description: fill( fields.description || cfg.templates.description, vars ),
 		};
+		const main = vars.focus;
+		const [ duplicates, setDuplicates ] = useState( [] );
+		useEffect( () => {
+			setDuplicates( [] );
+			if ( ! main || cfg.kind !== 'post' ) { return; }
+			let on = true;
+			const timer = setTimeout( () => api( `/keyphrase?id=${ cfg.id }&focus=${ encodeURIComponent( main ) }` ).then( ( r ) => on && setDuplicates( r ), () => {} ), 600 );
+			return () => { on = false; clearTimeout( timer ); };
+		}, [ main ] );
+
+		const paper = {
+			title: props.title, titleWidth: pixels( props.title ), description: fill( fields.description, vars ), heading: live.title, slug: live.slug || '', content: live.content, focus: fields.focus,
+			cornerstone: fields.cornerstone === '1', home: cfg.home, image: !! live.image, locale: cfg.locale, duplicates, isTerm: cfg.kind === 'term',
+		};
+		// Scoring waits for a pause, so typing never stutters.
+		const [ result, setResult ] = useState( {} );
+		const key = JSON.stringify( paper );
+		const first = useRef( true );
+		useEffect( () => {
+			const timer = setTimeout( () => {
+				first.current = false;
+				const report = analysis.analyze( paper );
+				window.RustSEO.scores = { score: report.seo.score, readability: report.readability.score ?? '' };
+				setResult( { report, words: cfg.checks.inclusive ? analysis.inclusive( paper ) : [] } );
+			}, first.current ? 0 : 400 );
+			return () => clearTimeout( timer );
+		}, [ key ] );
+		Object.assign( props, result, { duplicates } );
+
 		return h( 'div', { className: 'rseo-panel' },
+			result.report && h( 'div', { className: 'rseo-scores' }, h( Score, { value: result.report.seo.score, label: __( 'SEO', 'rustseo' ) } ), cfg.checks.readability && cfg.kind === 'post' && h( Score, { value: result.report.readability.score, label: __( 'Readability', 'rustseo' ) } ) ),
 			cfg.conflict && h( Notice, { kind: 'ok' }, cfg.conflict + ' ' + __( 'is still active, so RustSEO is not changing this page.', 'rustseo' ) ),
-			SECTIONS.map( ( [ title, component, open ] ) => h( Section, { key: title, title, open }, h( component, props ) ) ) );
+			SECTIONS.filter( ( s ) => ! s[ 3 ] || cfg.kind === 'post' ).map( ( [ title, component, open ] ) => h( Section, { key: title, title, open }, h( component, props ) ) ) );
 	}
 
 	/* ---------- Block editor ---------- */
@@ -136,7 +212,7 @@
 				const ids = ( tax && get( tax.rest ) ) || [];
 				const terms = ids.length > 1 ? sel( 'core' ).getEntityRecords( 'taxonomy', tax.name, { include: ids, per_page: 100, _fields: 'id,name' } ) : null;
 				return {
-					title: get( 'title' ), excerpt: get( 'excerpt' ), url: e.getPermalink(), fields: get( 'rustseo' ) || cfg.fields, blocks: e.getEditorBlocks(), terms,
+					title: get( 'title' ), excerpt: get( 'excerpt' ), url: e.getPermalink(), slug: e.getEditedPostSlug(), saving: e.isSavingPost() && ! e.isAutosavingPost(), failed: e.didPostSaveRequestFail(), fields: get( 'rustseo' ) || cfg.fields, blocks: e.getEditorBlocks(), terms,
 					image: media ? ( sel( 'core' ).getMedia( media, { context: 'view' } ) || {} ).source_url : '',
 				};
 			}, [] );
@@ -146,6 +222,14 @@
 				const timer = setTimeout( () => setContent( select( 'core/editor' ).getEditedPostContent() ), content ? 500 : 0 );
 				return () => clearTimeout( timer );
 			}, [ data.blocks ] );
+			// Scores are stored after a save. Storing them as an edit would mark every opened post as changed.
+			const was = useRef( false );
+			useEffect( () => {
+				if ( was.current && ! data.saving && ! data.failed && window.RustSEO.scores ) {
+					api( '/audit', { scores: [ { id: cfg.id, ...window.RustSEO.scores } ] } ).catch( () => {} );
+				}
+				was.current = data.saving;
+			}, [ data.saving ] );
 			const image = data.image || ( /<img[^>]+src="([^"]+)"/.exec( content ) || [] )[ 1 ] || '';
 			return { live: { ...data, content, image }, fields: data.fields, set: ( name, value ) => editPost( { rustseo: { ...( select( 'core/editor' ).getEditedPostAttribute( 'rustseo' ) || cfg.fields ), [ name ]: value } } ) };
 		}
@@ -164,14 +248,14 @@
 		const isTerm = cfg.mode === 'term';
 		const read = () => {
 			if ( isTerm ) {
-				return { title: value( 'name' ), content: value( 'description' ), excerpt: '', image: '', url: cfg.url };
+				return { title: value( 'name' ), content: value( 'description' ), excerpt: '', image: '', url: cfg.url, slug: value( 'slug' ) };
 			}
 			const mce = window.tinymce && window.tinymce.get( 'content' );
 			const thumb = document.querySelector( '#set-post-thumbnail img' );
 			const content = mce && ! mce.isHidden() ? mce.getContent() : value( 'content' );
 			const terms = cfg.mainTax ? [ ...document.querySelectorAll( `#${ cfg.mainTax.name }checklist input:checked` ) ].map( ( i ) => ( { id: i.value, name: i.parentElement.textContent.trim() } ) ) : [];
 			const link = document.querySelector( '#sample-permalink' );
-			return { title: value( 'title' ), excerpt: value( 'excerpt' ), content, terms, image: thumb ? thumb.src : ( /<img[^>]+src="([^"]+)"/.exec( content ) || [] )[ 1 ] || '', url: link ? link.textContent.trim() : cfg.url };
+			return { title: value( 'title' ), excerpt: value( 'excerpt' ), content, terms, image: thumb ? thumb.src : ( /<img[^>]+src="([^"]+)"/.exec( content ) || [] )[ 1 ] || '', url: link ? link.textContent.trim() : cfg.url, slug: value( 'post_name' ) };
 		};
 		function Classic() {
 			const [ fields, setFields ] = useState( cfg.fields );
@@ -187,8 +271,11 @@
 				return () => clearInterval( timer );
 			}, [] );
 			useEffect( () => {
-				const { score, readability, ...mine } = fields; // Scores are written by the analysis, not by hand.
-				document.getElementById( 'rustseo-fields' ).value = JSON.stringify( mine );
+				const store = () => { document.getElementById( 'rustseo-fields' ).value = JSON.stringify( { ...fields, ...window.RustSEO.scores } ); };
+				store();
+				const form = document.getElementById( 'rustseo-fields' ).form;
+				form.addEventListener( 'submit', store ); // Picks up the latest scores.
+				return () => form.removeEventListener( 'submit', store );
 			}, [ fields ] );
 			return h( Panel, { live, fields, set: ( name, v ) => setFields( ( f ) => ( { ...f, [ name ]: v } ) ) } );
 		}

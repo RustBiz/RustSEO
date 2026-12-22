@@ -13,6 +13,9 @@ class Admin extends Module {
 	/** view file => capability needed */
 	const VIEWS = array(
 		'overview'  => 'edit_others_posts',
+		'content'   => 'edit_others_posts',
+		'links'     => 'edit_others_posts',
+		'images'    => 'edit_others_posts',
 		'redirects' => 'rustseo_redirects',
 		'settings'  => 'rustseo_manage',
 		'tools'     => 'rustseo_manage',
@@ -39,7 +42,9 @@ class Admin extends Module {
 		wp_enqueue_media();
 		wp_enqueue_style( 'rustseo' );
 		$url = RUSTSEO_URL . 'assets/js/';
-		wp_enqueue_script( 'rustseo-admin', $url . 'admin.js', array( 'rustseo-ui' ), RUSTSEO_VERSION, true );
+		wp_register_script( 'rustseo-audit', $url . 'audit.js', array( 'rustseo-ui' ), RUSTSEO_VERSION, true );
+		wp_set_script_translations( 'rustseo-audit', 'rustseo' );
+		wp_enqueue_script( 'rustseo-admin', $url . 'admin.js', array( 'rustseo-ui', 'rustseo-audit' ), RUSTSEO_VERSION, true );
 		wp_set_script_translations( 'rustseo-admin', 'rustseo' );
 
 		foreach ( self::VIEWS as $view => $cap ) {

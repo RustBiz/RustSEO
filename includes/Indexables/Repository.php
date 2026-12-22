@@ -1,7 +1,7 @@
 <?php
 namespace RustSEO\Indexables;
 
-use RustSEO\Core\{Context, Database};
+use RustSEO\Core\{Context, Database, Fields};
 
 defined( 'ABSPATH' ) || exit;
 
@@ -94,6 +94,13 @@ final class Repository {
 			);
 		}
 		return $data;
+	}
+
+	/** Copy new scores onto an existing row without rebuilding it. */
+	public static function refresh_scores( $type, $id ) {
+		global $wpdb;
+		$score = static fn( $f ) => '' === Fields::get( $type, $id, $f ) ? null : (int) Fields::get( $type, $id, $f );
+		$wpdb->update( Database::table( 'indexables' ), array( 'score' => $score( 'score' ), 'readability' => $score( 'readability' ) ), array( 'object_type' => $type, 'object_id' => (int) $id ) );
 	}
 
 	/** Drop one object's row; it comes back on the next visit. */

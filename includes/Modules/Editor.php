@@ -19,7 +19,9 @@ class Editor extends Module {
 	public static function register_assets() {
 		$base = RUSTSEO_URL . 'assets/';
 		wp_register_style( 'rustseo', $base . 'css/rustseo.css', array(), RUSTSEO_VERSION );
-		wp_register_script( 'rustseo-ui', $base . 'js/ui.js', array( 'wp-element', 'wp-i18n', 'wp-api-fetch' ), RUSTSEO_VERSION, true );
+		wp_register_script( 'rustseo-analysis', $base . 'js/analysis.js', array( 'wp-i18n' ), RUSTSEO_VERSION, true );
+		wp_set_script_translations( 'rustseo-analysis', 'rustseo' );
+		wp_register_script( 'rustseo-ui', $base . 'js/ui.js', array( 'wp-element', 'wp-i18n', 'wp-api-fetch', 'rustseo-analysis' ), RUSTSEO_VERSION, true );
 		wp_set_script_translations( 'rustseo-ui', 'rustseo' );
 	}
 
@@ -67,6 +69,7 @@ class Editor extends Module {
 			'fallback'   => Settings::get( 'og_image' ),
 			'xCard'      => Settings::get( 'x_card' ),
 			'mainTax'    => $tax_object ? array( 'name' => $tax, 'rest' => $tax_object->rest_base ?: $tax, 'label' => $tax_object->labels->singular_name ) : null,
+			'checks'     => array( 'readability' => (bool) Settings::get( 'check_readability' ), 'inclusive' => (bool) Settings::get( 'check_inclusive' ) ),
 			'conflict'   => Plugin::conflict(),
 		);
 	}
@@ -124,11 +127,11 @@ class Editor extends Module {
 		add_action( 'edited_term', array( $this, 'save_term' ), 10, 3 );
 
 		foreach ( array_keys( Plugin::post_types() ) as $type ) {
-			add_filter( "manage_{$type}_posts_columns", static fn( $cols ) => $cols + array( 'rustseo' => __( 'Description', 'rustseo' ) ) );
+			add_filter( "manage_{$type}_posts_columns", static fn( $cols ) => $cols + array( 'rustseo' => __( 'SEO', 'rustseo' ) ) );
 			add_action( "manage_{$type}_posts_custom_column", array( $this, 'column' ), 10, 2 );
 		}
 		add_action( 'admin_head-edit.php', static function () {
-			echo '<style>.column-rustseo{width:92px}.rseo-chip{display:inline-block;min-width:30px;padding:1px 6px;border-radius:9px;text-align:center;font-weight:600;font-size:12px;background:#eceef0;color:#50575e}.rseo-chip.good{background:#d9f0e2;color:#12613a}.rseo-chip.ok{background:#fbe9c3;color:#754c00}.rseo-chip.poor{background:#fbdcd8;color:#9b1c10}</style>';
+			echo '<style>.column-rustseo{width:70px}.rseo-chip{display:inline-block;min-width:30px;padding:1px 6px;border-radius:9px;text-align:center;font-weight:600;font-size:12px;background:#eceef0;color:#50575e}.rseo-chip.good{background:#d9f0e2;color:#12613a}.rseo-chip.ok{background:#fbe9c3;color:#754c00}.rseo-chip.poor{background:#fbdcd8;color:#9b1c10}</style>';
 		} );
 	}
 
@@ -136,10 +139,16 @@ class Editor extends Module {
 		if ( 'rustseo' !== $column ) {
 			return;
 		}
-		$ctx  = Context::for_post( get_post( $id ) );
-		$own  = '' !== Fields::get( 'post', $id, 'description' );
-		$chip = $ctx->is_noindex() ? array( '', __( 'Hidden', 'rustseo' ) ) : ( $own ? array( 'good', __( 'Written', 'rustseo' ) ) : array( 'ok', __( 'Automatic', 'rustseo' ) ) );
-		printf( '<span class="rseo-chip %s">%s</span>', esc_attr( $chip[0] ), esc_html( $chip[1] ) );
+		if ( Context::for_post( get_post( $id ) )->is_noindex() && 'publish' === get_post_status( $id ) ) {
+			echo '<span class="rseo-chip">' . esc_html__( 'Hidden', 'rustseo' ) . '</span>';
+			return;
+		}
+		$score = Fields::get( 'post', $id, 'score' );
+		if ( '' === $score ) {
+			echo '<span class="rseo-chip" aria-label="' . esc_attr__( 'Not checked yet', 'rustseo' ) . '">–</span>';
+			return;
+		}
+		printf( '<span class="rseo-chip %s">%d</span>', esc_attr( $score >= 70 ? 'good' : ( $score >= 40 ? 'ok' : 'poor' ) ), (int) $score );
 	}
 
 	public function term_form( $term ) {
@@ -153,5 +162,18 @@ class Editor extends Module {
 		if ( $values && isset( $_POST['tag_ID'] ) && (int) $_POST['tag_ID'] === (int) $id && current_user_can( 'edit_term', $id ) ) { // phpcs:ignore WordPress.Security.NonceVerification -- checked in posted().
 			Fields::save( 'term', $id, $values );
 		}
+	}
+
+	public function settings() {
+		return array(
+			array(
+				'tab'    => 'site',
+				'title'  => __( 'Writing checks', 'rustseo' ),
+				'fields' => array(
+					array( 'id' => 'check_readability', 'type' => 'toggle', 'default' => true, 'label' => __( 'Check readability', 'rustseo' ), 'help' => __( 'Reading ease, linking words and passive voice only work for English so far. The other checks work in any language.', 'rustseo' ) ),
+					array( 'id' => 'check_inclusive', 'type' => 'toggle', 'label' => __( 'Check for inclusive language', 'rustseo' ), 'help' => __( 'Points out phrases that may exclude people and suggests others. English only. Never affects your scores.', 'rustseo' ) ),
+				),
+			),
+		);
 	}
 }

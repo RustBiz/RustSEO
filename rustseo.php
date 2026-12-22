@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name:       RustSEO
- * Description:       Fast, complete SEO: titles, schema, sitemaps, share cards, breadcrumbs, redirects and a 404 log. Every feature included. No upsells, no ads, no tracking.
- * Version:           0.1.0
+ * Description:       Fast, complete SEO: titles, schema, sitemaps, share cards, breadcrumbs, redirects, internal links and live content checks. Every feature included. No upsells, no ads, no tracking.
+ * Version:           0.2.0
  * Requires at least: 6.5
  * Requires PHP:      8.2
  * Author:            RustBiz
@@ -33,6 +33,8 @@
  *   Watcher.php      Drops rows when something they depend on changes.
  * includes/Modules/  One file per feature.
  * assets/js/         No build step: plain JS on WordPress's bundled React.
+ *   analysis.js      Content analysis. No DOM, no WordPress; runs in Node too.
+ *   audit.js         Scores every page, using analysis.js.
  *   ui.js            Shared components (previews, fields, dialogs).
  *   editor.js        The SEO panel for posts and terms.
  *   admin.js         Admin app shell and view registry.
@@ -43,14 +45,16 @@
  * another plugin).
  * TO ADD A SCREEN: create assets/js/views/mything.js that calls
  * RustSEO.registerView(), then add 'mything' to Admin::VIEWS.
- * TO TEST: tests/run.php against a throwaway WordPress install. See its header.
+ * TO ADD A CONTENT CHECK: append to a list in analysis.js. See its header.
+ * TO TEST: `node tests/analysis.js` for the analysis, and
+ * tests/run.php against a throwaway WordPress install. See its header.
  *
  * @package RustSEO
  */
 
 defined( 'ABSPATH' ) || exit;
 
-define( 'RUSTSEO_VERSION', '0.1.0' );
+define( 'RUSTSEO_VERSION', '0.2.0' );
 define( 'RUSTSEO_FILE', __FILE__ );
 define( 'RUSTSEO_DIR', plugin_dir_path( __FILE__ ) );
 define( 'RUSTSEO_URL', plugin_dir_url( __FILE__ ) );
