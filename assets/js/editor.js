@@ -1,0 +1,202 @@
+/**
+ * The SEO panel. One Panel component, three homes: the block editor sidebar,
+ * the classic editor and term screens. Each home supplies an "adapter" hook
+ * returning { live, fields, set }:
+ *   live    what is being edited right now: { title, excerpt, content, url, image, terms }
+ *   fields  the saved SEO fields, as strings
+ *   set     ( name, value ) => void
+ *
+ * TO ADD A SECTION: write a component taking the same props as SearchFields and
+ * add it to SECTIONS. From another plugin: RustSEO.editorSections.push( ... )
+ * before this panel opens.
+ */
+( function ( wp ) {
+	'use strict';
+	const { createElement: h, useState, useEffect, createRoot } = wp.element;
+	const { __ } = wp.i18n;
+	const { fill, clip, pixels, TITLE_MAX, DESC_MAX, Text, Select, Toggle, Template, ImageInput, SearchPreview, SocialPreview, Section, Notice } = window.RustSEO.ui;
+	const cfg = window.rustseoEditor;
+
+	const TAGS = {
+		title: __( 'Title', 'rustseo' ), sitename: __( 'Site name', 'rustseo' ), sep: __( 'Separator', 'rustseo' ), tagline: __( 'Tagline', 'rustseo' ), year: __( 'Year', 'rustseo' ),
+		...( cfg.kind === 'term' ? { term_description: __( 'Term description', 'rustseo' ) } : { excerpt: __( 'Excerpt', 'rustseo' ), category: __( 'Main category', 'rustseo' ), author: __( 'Author', 'rustseo' ), focus: __( 'Keyphrase', 'rustseo' ) } ),
+	};
+
+	const plain = ( html ) => {
+		const doc = new DOMParser().parseFromString( String( html || '' ).replace( /<!--[\s\S]*?-->/g, '' ).replace( /<(h[1-6]|figcaption|script|style)\b[\s\S]*?<\/\1>/gi, ' ' ).replace( /<\/(p|li|div)>|<br\s*\/?>/gi, ' $&' ).replace( /\[\/?[a-z][\w-]*(?:\s[^\]]*)?\]/gi, ' ' ), 'text/html' );
+		return doc.body.textContent.replace( /\s+/g, ' ' ).trim();
+	};
+
+	/* ---------- Sections ---------- */
+
+	function SearchFields( { fields, set, live, vars, title, description } ) {
+		return h( wp.element.Fragment, null,
+			h( SearchPreview, { title, description, url: live.url || cfg.url, siteName: cfg.siteName, siteIcon: cfg.siteIcon } ),
+			h( Text, { label: __( 'Focus keyphrase', 'rustseo' ), help: __( 'What would someone search for to find this? Separate extra phrases with commas.', 'rustseo' ), value: fields.focus, onChange: ( v ) => set( 'focus', v ) } ),
+			h( Template, { label: __( 'Title in search results', 'rustseo' ), tags: TAGS, value: fields.title, placeholder: fill( cfg.templates.title, vars ), onChange: ( v ) => set( 'title', v ), meter: { value: pixels( title ), min: 200, max: TITLE_MAX, over: __( 'Too long: the end will be cut off.', 'rustseo' ) } } ),
+			h( Template, { label: __( 'Description', 'rustseo' ), long: true, tags: TAGS, value: fields.description, placeholder: fill( cfg.templates.description, vars ), onChange: ( v ) => set( 'description', v ), meter: { value: description.length, min: 100, max: DESC_MAX, over: __( 'Over 160 characters: the end will be cut off.', 'rustseo' ) } } ),
+			cfg.kind === 'post' && h( Toggle, { label: __( 'Cornerstone page', 'rustseo' ), help: __( 'One of the few pages you most want people to find.', 'rustseo' ), checked: fields.cornerstone === '1', onChange: ( v ) => set( 'cornerstone', v ? '1' : '' ) } )
+		);
+	}
+
+	function SocialFields( { fields, set, live, vars, title, description } ) {
+		const [ network, setNetwork ] = useState( 'facebook' );
+		const onX = network === 'x';
+		const auto = live.image || cfg.fallback;
+		const ogTitle = fill( fields.og_title, vars ) || title;
+		const ogDesc = fill( fields.og_description, vars ) || description;
+		const ogImage = fields.og_image || auto;
+		return h( wp.element.Fragment, null,
+			h( 'div', { className: 'rseo-seg', role: 'group', 'aria-label': __( 'Network', 'rustseo' ) },
+				[ [ 'facebook', 'Facebook' ], [ 'x', 'X' ], [ 'slack', 'Slack' ] ].map( ( [ id, name ] ) => h( 'button', { type: 'button', key: id, 'aria-pressed': network === id, onClick: () => setNetwork( id ) }, name ) ) ),
+			h( SocialPreview, { network, home: cfg.home, siteName: cfg.siteName, small: onX && cfg.xCard === 'summary',
+				title: ( onX && fill( fields.x_title, vars ) ) || ogTitle, description: ( onX && fill( fields.x_description, vars ) ) || ogDesc, image: ( onX && fields.x_image ) || ogImage } ),
+			onX
+				? h( wp.element.Fragment, { key: 'x' },
+					h( Template, { label: __( 'Title on X', 'rustseo' ), tags: TAGS, value: fields.x_title, placeholder: ogTitle, onChange: ( v ) => set( 'x_title', v ) } ),
+					h( Template, { label: __( 'Description on X', 'rustseo' ), long: true, tags: TAGS, value: fields.x_description, placeholder: ogDesc, onChange: ( v ) => set( 'x_description', v ) } ),
+					h( ImageInput, { label: __( 'Image on X', 'rustseo' ), value: fields.x_image, placeholder: ogImage, onChange: ( v ) => set( 'x_image', v ) } ) )
+				: h( wp.element.Fragment, { key: 'og' },
+					h( Template, { label: __( 'Share title', 'rustseo' ), tags: TAGS, value: fields.og_title, placeholder: title, onChange: ( v ) => set( 'og_title', v ) } ),
+					h( Template, { label: __( 'Share description', 'rustseo' ), long: true, tags: TAGS, value: fields.og_description, placeholder: description, onChange: ( v ) => set( 'og_description', v ) } ),
+					h( ImageInput, { label: __( 'Share image', 'rustseo' ), help: __( 'Also used by LinkedIn and most messaging apps.', 'rustseo' ), value: fields.og_image, placeholder: auto, onChange: ( v ) => set( 'og_image', v ) } ) )
+		);
+	}
+
+	function SchemaJson( { value, onChange } ) {
+		let error = '';
+		if ( value ) {
+			try { JSON.parse( value ); } catch ( e ) { error = __( 'This is not valid JSON yet, so it won’t be saved.', 'rustseo' ); }
+		}
+		return h( wp.element.Fragment, null,
+			h( Text, { label: __( 'Extra schema (JSON-LD)', 'rustseo' ), help: __( 'For types like Event or Recipe. Added to this page’s schema.', 'rustseo' ), rows: 4, mono: true, spellCheck: false, value, onChange } ),
+			error && h( Notice, { kind: 'poor' }, error ) );
+	}
+
+	function AdvancedFields( { fields, set, live } ) {
+		const robots = ( fields.robots || '' ).split( ',' ).filter( Boolean );
+		const flip = ( name, on ) => set( 'robots', ( on ? [ ...robots, name ] : robots.filter( ( r ) => r !== name ) ).join( ',' ) );
+		const usual = cfg.defaults.noindex ? __( 'Usual setting (hidden)', 'rustseo' ) : __( 'Usual setting (shown)', 'rustseo' );
+		const isPost = cfg.kind === 'post';
+		return h( wp.element.Fragment, null,
+			isPost && live.terms && live.terms.length > 1 && h( Select, { label: cfg.mainTax.label + ': ' + __( 'main one for breadcrumbs', 'rustseo' ), value: fields.primary_term, onChange: ( v ) => set( 'primary_term', v ), options: { '': __( 'Automatic', 'rustseo' ), ...Object.fromEntries( live.terms.map( ( t ) => [ t.id, t.name ] ) ) } } ),
+			h( Text, { label: __( 'Name in breadcrumbs', 'rustseo' ), value: fields.crumb, placeholder: live.title, onChange: ( v ) => set( 'crumb', v ) } ),
+			cfg.advanced && h( wp.element.Fragment, null,
+				h( Select, { label: __( 'Show in search results?', 'rustseo' ), value: fields.noindex, onChange: ( v ) => set( 'noindex', v ), options: { '': usual, 0: __( 'Yes, show it', 'rustseo' ), 1: __( 'No, hide it', 'rustseo' ) } } ),
+				h( Toggle, { label: __( 'Ask search engines not to follow its links', 'rustseo' ), checked: fields.nofollow === '1', onChange: ( v ) => set( 'nofollow', v ? '1' : '' ) } ),
+				h( Toggle, { label: __( 'No saved copy', 'rustseo' ), checked: robots.includes( 'noarchive' ), onChange: ( v ) => flip( 'noarchive', v ) } ),
+				h( Toggle, { label: __( 'No text snippet', 'rustseo' ), checked: robots.includes( 'nosnippet' ), onChange: ( v ) => flip( 'nosnippet', v ) } ),
+				h( Toggle, { label: __( 'Keep its images out of image search', 'rustseo' ), checked: robots.includes( 'noimageindex' ), onChange: ( v ) => flip( 'noimageindex', v ) } ),
+				h( Text, { label: __( 'Canonical address', 'rustseo' ), type: 'url', help: __( 'Only if this repeats another page. Enter that page’s address.', 'rustseo' ), value: fields.canonical, placeholder: live.url || cfg.url, onChange: ( v ) => set( 'canonical', v ) } ),
+				isPost && h( Select, { label: __( 'Page type', 'rustseo' ), value: fields.schema_page, onChange: ( v ) => set( 'schema_page', v ), options: { '': __( 'Usual', 'rustseo' ) + ` (${ cfg.pageTypes[ cfg.defaults.schema_page ] })`, ...cfg.pageTypes } } ),
+				isPost && h( Select, { label: __( 'Article type', 'rustseo' ), value: fields.schema_article, onChange: ( v ) => set( 'schema_article', v ), options: { '': __( 'Usual', 'rustseo' ) + ` (${ cfg.articleTypes[ cfg.defaults.schema_article ] })`, ...cfg.articleTypes } } ),
+				h( SchemaJson, { value: fields.schema_custom, onChange: ( v ) => set( 'schema_custom', v ) } )
+			)
+		);
+	}
+
+	/** [ title, component, open at first ] */
+	const SECTIONS = ( window.RustSEO.editorSections = [
+		[ __( 'Search results', 'rustseo' ), SearchFields, true ],
+		[ __( 'Sharing', 'rustseo' ), SocialFields, false ],
+		[ __( 'Advanced', 'rustseo' ), AdvancedFields, false ],
+	] );
+
+	function Panel( { live, fields, set } ) {
+		const vars = {
+			...cfg.vars,
+			title: live.title || '',
+			term: cfg.kind === 'term' ? live.title : cfg.vars.term,
+			term_description: cfg.kind === 'term' ? clip( plain( live.content ) ) : '',
+			excerpt: clip( plain( live.excerpt ) || plain( live.content ) ),
+			focus: ( fields.focus || '' ).split( ',' )[ 0 ].trim(),
+			page: '',
+		};
+		const props = {
+			live, fields, set, vars,
+			title: fill( fields.title || cfg.templates.title, vars ),
+			description: fill( fields.description || cfg.templates.description, vars ),
+		};
+		return h( 'div', { className: 'rseo-panel' },
+			cfg.conflict && h( Notice, { kind: 'ok' }, cfg.conflict + ' ' + __( 'is still active, so RustSEO is not changing this page.', 'rustseo' ) ),
+			SECTIONS.map( ( [ title, component, open ] ) => h( Section, { key: title, title, open }, h( component, props ) ) ) );
+	}
+
+	/* ---------- Block editor ---------- */
+
+	function blockEditor() {
+		const { useSelect, useDispatch, select } = wp.data;
+		function useBlocks() {
+			const { editPost } = useDispatch( 'core/editor' );
+			const data = useSelect( ( sel ) => {
+				const e = sel( 'core/editor' );
+				const get = e.getEditedPostAttribute;
+				const media = get( 'featured_media' );
+				const tax = cfg.mainTax;
+				const ids = ( tax && get( tax.rest ) ) || [];
+				const terms = ids.length > 1 ? sel( 'core' ).getEntityRecords( 'taxonomy', tax.name, { include: ids, per_page: 100, _fields: 'id,name' } ) : null;
+				return {
+					title: get( 'title' ), excerpt: get( 'excerpt' ), url: e.getPermalink(), fields: get( 'rustseo' ) || cfg.fields, blocks: e.getEditorBlocks(), terms,
+					image: media ? ( sel( 'core' ).getMedia( media, { context: 'view' } ) || {} ).source_url : '',
+				};
+			}, [] );
+			// Turning blocks into HTML is slow, so wait for a pause in typing.
+			const [ content, setContent ] = useState( '' );
+			useEffect( () => {
+				const timer = setTimeout( () => setContent( select( 'core/editor' ).getEditedPostContent() ), content ? 500 : 0 );
+				return () => clearTimeout( timer );
+			}, [ data.blocks ] );
+			const image = data.image || ( /<img[^>]+src="([^"]+)"/.exec( content ) || [] )[ 1 ] || '';
+			return { live: { ...data, content, image }, fields: data.fields, set: ( name, value ) => editPost( { rustseo: { ...( select( 'core/editor' ).getEditedPostAttribute( 'rustseo' ) || cfg.fields ), [ name ]: value } } ) };
+		}
+		const Sidebar = () => h( Panel, useBlocks() );
+		const { PluginSidebar, PluginSidebarMoreMenuItem } = wp.editor;
+		const icon = h( 'svg', { viewBox: '0 0 20 20', width: 20, height: 20 }, h( 'path', { d: 'M8.5 2a6.5 6.5 0 1 0 3.9 11.7l4 4 1.4-1.4-4-4A6.5 6.5 0 0 0 8.5 2Zm0 2a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9Z' } ) );
+		wp.plugins.registerPlugin( 'rustseo', { icon, render: () => h( wp.element.Fragment, null,
+			h( PluginSidebarMoreMenuItem, { target: 'rustseo' }, 'RustSEO' ),
+			h( PluginSidebar, { name: 'rustseo', title: 'RustSEO', className: 'rseo' }, h( Sidebar ) ) ) } );
+	}
+
+	/* ---------- Classic editor and terms: values travel in a hidden input. ---------- */
+
+	function classic() {
+		const value = ( id ) => ( document.getElementById( id ) || {} ).value || '';
+		const isTerm = cfg.mode === 'term';
+		const read = () => {
+			if ( isTerm ) {
+				return { title: value( 'name' ), content: value( 'description' ), excerpt: '', image: '', url: cfg.url };
+			}
+			const mce = window.tinymce && window.tinymce.get( 'content' );
+			const thumb = document.querySelector( '#set-post-thumbnail img' );
+			const content = mce && ! mce.isHidden() ? mce.getContent() : value( 'content' );
+			const terms = cfg.mainTax ? [ ...document.querySelectorAll( `#${ cfg.mainTax.name }checklist input:checked` ) ].map( ( i ) => ( { id: i.value, name: i.parentElement.textContent.trim() } ) ) : [];
+			const link = document.querySelector( '#sample-permalink' );
+			return { title: value( 'title' ), excerpt: value( 'excerpt' ), content, terms, image: thumb ? thumb.src : ( /<img[^>]+src="([^"]+)"/.exec( content ) || [] )[ 1 ] || '', url: link ? link.textContent.trim() : cfg.url };
+		};
+		function Classic() {
+			const [ fields, setFields ] = useState( cfg.fields );
+			const [ live, setLive ] = useState( read );
+			useEffect( () => {
+				// The classic editor has no single change event, so compare once a second.
+				let last = JSON.stringify( live );
+				const timer = setInterval( () => {
+					const next = read();
+					const text = JSON.stringify( next );
+					if ( text !== last ) { last = text; setLive( next ); }
+				}, 1000 );
+				return () => clearInterval( timer );
+			}, [] );
+			useEffect( () => {
+				const { score, readability, ...mine } = fields; // Scores are written by the analysis, not by hand.
+				document.getElementById( 'rustseo-fields' ).value = JSON.stringify( mine );
+			}, [ fields ] );
+			return h( Panel, { live, fields, set: ( name, v ) => setFields( ( f ) => ( { ...f, [ name ]: v } ) ) } );
+		}
+		createRoot( document.getElementById( 'rustseo-panel' ) ).render( h( Classic ) );
+	}
+
+	wp.domReady ? wp.domReady( start ) : document.addEventListener( 'DOMContentLoaded', start );
+	function start() {
+		cfg.mode === 'block' ? blockEditor() : classic();
+	}
+} )( window.wp );

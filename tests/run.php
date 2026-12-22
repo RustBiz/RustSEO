@@ -1,0 +1,282 @@
+<?php
+/**
+ * End-to-end tests against a THROWAWAY WordPress install.
+ *
+ *   php tests/run.php /path/to/wordpress
+ *
+ * WARNING: this adds and deletes content and settings. Never point it at a real
+ * site. It refuses to run unless the site address is localhost.
+ * The site must be running at its home address, with RustSEO active and
+ * "Post name" permalinks.
+ *
+ * TO ADD A TEST: call test( 'what should be true', condition ) in a section
+ * below, or add a new section. fetch() loads a page the way a visitor would.
+ */
+if ( PHP_SAPI !== 'cli' ) {
+	exit;
+}
+$root = rtrim( $argv[1] ?? '', '/' );
+$_SERVER['HTTP_HOST'] = 'localhost';
+require $root . '/wp-load.php';
+if ( ! in_array( wp_parse_url( home_url(), PHP_URL_HOST ), array( 'localhost', '127.0.0.1' ), true ) ) {
+	exit( "Refusing to run: this is not a localhost site.\n" );
+}
+require_once ABSPATH . 'wp-admin/includes/user.php';
+
+use RustSEO\Core\{Database, Fields, Settings, Variables};
+use RustSEO\Indexables\Repository;
+use RustSEO\Modules\Redirects;
+
+$pass = 0;
+$fail = 0;
+function test( $name, $ok, $detail = '' ) {
+	global $pass, $fail;
+	$ok ? ++$pass : ++$fail;
+	if ( ! $ok ) {
+		echo "  FAIL  $name" . ( '' !== $detail ? "\n        got: " . ( is_string( $detail ) ? $detail : wp_json_encode( $detail ) ) : '' ) . "\n";
+	}
+}
+function section( $name ) {
+	echo "$name\n";
+}
+/** @return object { code, body, location, head( pattern ) } */
+function fetch( $path ) {
+	$ch = curl_init( str_starts_with( $path, 'http' ) ? $path : home_url( $path ) );
+	curl_setopt_array( $ch, array( CURLOPT_RETURNTRANSFER => true, CURLOPT_HEADER => true, CURLOPT_TIMEOUT => 30, CURLOPT_PROXY => '' ) );
+	list( $headers, $body ) = explode( "\r\n\r\n", curl_exec( $ch ), 2 ) + array( '', '' );
+	preg_match( '/^location:\s*(\S+)/mi', $headers, $m );
+	return (object) array( 'code' => curl_getinfo( $ch, CURLINFO_RESPONSE_CODE ), 'body' => $body, 'headers' => $headers, 'location' => $m[1] ?? '' );
+}
+function tag( $page, $pattern ) {
+	return preg_match( $pattern, $page->body, $m ) ? html_entity_decode( $m[1], ENT_QUOTES | ENT_HTML5 ) : null;
+}
+function rest( $method, $path, $data = array(), $user = 1 ) {
+	wp_set_current_user( $user );
+	$request = new WP_REST_Request( $method, $path );
+	'GET' === $method ? $request->set_query_params( $data ) : $request->set_body( wp_json_encode( $data ) );
+	$request->set_header( 'content-type', 'application/json' );
+	$response = rest_do_request( $request );
+	return (object) array( 'code' => $response->get_status(), 'data' => json_decode( wp_json_encode( $response->get_data() ), true ) );
+}
+/** The web server is another process, so forget what this one has cached. */
+function fresh() {
+	wp_cache_flush();
+}
+
+/* ---------- Clean slate ---------- */
+global $wpdb;
+foreach ( get_posts( array( 'post_type' => array( 'post', 'page' ), 'post_status' => 'any,trash', 'numberposts' => -1 ) ) as $p ) {
+	wp_delete_post( $p->ID, true );
+}
+foreach ( array( 'redirects', 'notfound', 'indexables' ) as $t ) {
+	$wpdb->query( 'DELETE FROM ' . Database::table( $t ) );
+}
+foreach ( get_terms( array( 'taxonomy' => 'category', 'hide_empty' => false, 'exclude' => array( 1 ) ) ) as $t ) {
+	wp_delete_term( $t->term_id, 'category' );
+}
+delete_option( 'rustseo' );
+delete_option( 'rustseo_removed' );
+Repository::expire_all();
+update_option( 'show_on_front', 'posts' );
+update_option( 'blogname', 'Tom & Jerry\'s "Farm"' );
+update_option( 'blogdescription', 'Fresh eggs daily' );
+wp_set_current_user( 1 );
+
+$animals = wp_insert_term( 'Animals', 'category', array( 'description' => 'All about animals.' ) )['term_id'];
+$hens    = wp_insert_term( 'Hens', 'category', array( 'parent' => $animals ) )['term_id'];
+$article    = wp_insert_post( array( 'post_title' => 'Raising Hens & Chicks', 'post_name' => 'raising-hens', 'post_status' => 'publish', 'post_category' => array( $hens ), 'post_content' => '<!-- wp:heading --><h2>Skip this heading</h2><!-- /wp:heading --><!-- wp:paragraph --><p>Hens are easy to keep if you start small. ' . str_repeat( 'They need water, feed and a dry coop. ', 10 ) . '</p><!-- /wp:paragraph -->' ) );
+$parent  = wp_insert_post( array( 'post_type' => 'page', 'post_title' => 'About', 'post_status' => 'publish', 'post_content' => 'About us.' ) );
+$child   = wp_insert_post( array( 'post_type' => 'page', 'post_title' => 'Team', 'post_status' => 'publish', 'post_parent' => $parent, 'post_content' => 'The team.' ) );
+
+section( 'Titles and meta' );
+$page = fetch( '/raising-hens/' );
+$TITLE = '#<title>(.*?)</title>#s';
+$DESC  = '#<meta name="description" content="(.*?)">#s';
+$CANON = '#<link rel="canonical" href="(.*?)"#';
+$ROBOT = "#<meta name='robots' content='(.*?)'#";
+test( 'post title uses the template', 'Raising Hens & Chicks - Tom & Jerry\'s "Farm"' === tag( $page, $TITLE ), tag( $page, $TITLE ) );
+test( 'entities are escaped once', ! str_contains( $page->body, '&amp;amp;' ) );
+test( 'description skips headings', str_starts_with( (string) tag( $page, $DESC ), 'Hens are easy' ), tag( $page, $DESC ) );
+test( 'description fits', mb_strlen( (string) tag( $page, $DESC ) ) <= 160 );
+test( 'one canonical', 1 === substr_count( $page->body, 'rel="canonical"' ) && home_url( '/raising-hens/' ) === tag( $page, $CANON ), tag( $page, $CANON ) );
+test( 'robots allows previews', str_contains( (string) tag( $page, $ROBOT ), 'max-image-preview:large' ) && ! str_contains( (string) tag( $page, $ROBOT ), 'noindex' ), tag( $page, $ROBOT ) );
+test( 'homepage title', 'Tom & Jerry\'s "Farm" - Fresh eggs daily' === tag( fetch( '/' ), $TITLE ), tag( fetch( '/' ), $TITLE ) );
+test( 'category title and description', 'All about animals.' === tag( fetch( '/category/animals/' ), $DESC ) );
+test( 'date archive is noindex', str_contains( (string) tag( fetch( '/' . gmdate( 'Y' ) . '/' ), $ROBOT ), 'noindex' ) );
+$search = fetch( '/?s=%22%3E%3Cscript%3Ealert(1)%3C/script%3E' );
+test( 'search is noindex', str_contains( (string) tag( $search, $ROBOT ), 'noindex' ) );
+test( 'search phrase is escaped', ! str_contains( $search->body, '<script>alert(1)' ) );
+test( 'not-found page has no canonical', null === tag( fetch( '/nothing-here-x/' ), $CANON ) );
+update_option( 'posts_per_page', 1 );
+wp_insert_post( array( 'post_title' => 'Second', 'post_status' => 'publish', 'post_content' => 'More.' ) );
+$two = fetch( '/page/2/' );
+test( 'page 2 has its own title and canonical', str_contains( (string) tag( $two, $TITLE ), 'Page 2' ) && home_url( '/page/2/' ) === tag( $two, $CANON ), array( tag( $two, $TITLE ), tag( $two, $CANON ) ) );
+test( 'page 2 does not leak into page 1', ! str_contains( (string) tag( fetch( '/' ), $TITLE ), 'Page 2' ) );
+update_option( 'posts_per_page', 10 );
+
+section( 'Overrides' );
+Fields::save( 'post', $article, array( 'title' => '%%category%% guide %%sep%% %%date%%', 'description' => 'Keep "hens" <b>well</b> \\ 100%', 'noindex' => '1', 'robots' => 'noarchive,bogus', 'canonical' => 'https://example.com/hens' ) );
+fresh();
+$page = fetch( '/raising-hens/' );
+test( '%%category%% and %%date%% survive saving', '%%category%% guide %%sep%% %%date%%' === Fields::get( 'post', $article, 'title' ), Fields::get( 'post', $article, 'title' ) );
+test( 'title override', str_starts_with( (string) tag( $page, $TITLE ), 'Hens guide - ' ), tag( $page, $TITLE ) );
+test( 'description override keeps quotes, slash and percent', 'Keep "hens" well \\ 100%' === tag( $page, $DESC ), tag( $page, $DESC ) );
+test( 'noindex and noarchive, nothing invented', str_contains( (string) tag( $page, $ROBOT ), 'noindex' ) && str_contains( (string) tag( $page, $ROBOT ), 'noarchive' ) && ! str_contains( $page->body, 'bogus' ), tag( $page, $ROBOT ) );
+test( 'no canonical while noindexed', null === tag( $page, $CANON ) );
+test( 'left out of the sitemap', ! str_contains( fetch( '/post-sitemap.xml' )->body, 'raising-hens' ) );
+Fields::save( 'post', $article, array( 'noindex' => '' ) );
+fresh();
+test( 'canonical override', 'https://example.com/hens' === tag( fetch( '/raising-hens/' ), $CANON ) );
+Fields::save( 'post', $article, array( 'schema_custom' => '{"@type":"Event","name":"</script><script>alert(1)</script>"}' ) );
+test( 'custom schema cannot break out of its tag', ! str_contains( fetch( '/raising-hens/' )->body, '<script>alert(1)' ) );
+Fields::save( 'post', $article, array_fill_keys( array( 'title', 'description', 'robots', 'canonical', 'schema_custom' ), '' ) );
+test( 'empty separators are tidied', 'A - B' === Variables::replace( '%%sep%% A %%sep%% %%search%% %%sep%% B %%sep%%' ), Variables::replace( '%%sep%% A %%sep%% %%search%% %%sep%% B %%sep%%' ) );
+
+section( 'Schema, sharing and breadcrumbs' );
+fresh();
+$page  = fetch( '/raising-hens/' );
+$graph = json_decode( (string) ( preg_match( '#<script type="application/ld\+json">(.*?)</script>#s', $page->body, $m ) ? $m[1] : '' ), true )['@graph'] ?? array();
+$types = array_column( $graph, null, '@type' );
+test( 'graph has the expected parts', ! array_diff( array( 'Organization', 'WebSite', 'WebPage', 'BreadcrumbList', 'BlogPosting', 'Person' ), array_keys( $types ) ), array_keys( $types ) );
+$ids = array_column( $graph, '@id' );
+array_walk_recursive( $graph, static function ( $v, $k ) use ( &$refs ) { if ( '@id' === $k ) { $refs[] = $v; } } );
+test( 'every reference points at something', ! array_diff( $refs, $ids ), array_values( array_diff( $refs, $ids ) ) );
+test( 'breadcrumb order', array( 'Home', 'Animals', 'Hens', 'Raising Hens & Chicks' ) === array_column( $types['BreadcrumbList']['itemListElement'] ?? array(), 'name' ), $types['BreadcrumbList'] ?? '' );
+test( 'share card', str_contains( $page->body, 'property="og:type" content="article"' ) && str_contains( $page->body, 'name="twitter:card"' ) );
+wp_update_post( array( 'ID' => $child, 'post_content' => '[rustseo_breadcrumbs]' ) );
+$team = fetch( '/about/team/' );
+test( 'breadcrumb shortcode', str_contains( $team->body, 'aria-current="page">Team</span>' ) && str_contains( $team->body, '/about/">About</a>' ) );
+wp_update_post( array( 'ID' => $parent, 'post_title' => 'Our Story' ) );
+test( 'renaming a parent updates its children', str_contains( fetch( '/about/team/' )->body, '/about/">Our Story</a>' ) );
+$faq = wp_insert_post( array( 'post_type' => 'page', 'post_title' => 'FAQ', 'post_status' => 'publish', 'post_content' => '<!-- wp:details --><details class="wp-block-details"><summary>Do hens fly?</summary><!-- wp:paragraph --><p>A little.</p><!-- /wp:paragraph --></details><!-- /wp:details -->' ) );
+Fields::save( 'post', $faq, array( 'schema_page' => 'FAQPage' ) );
+test( 'FAQ page reads Details blocks', str_contains( fetch( '/faq/' )->body, '"name":"Do hens fly?"' ) );
+
+section( 'Indexables' );
+$table = Database::table( 'indexables' );
+$rows  = static fn() => (int) $wpdb->get_var( "SELECT COUNT(*) FROM $table WHERE object_id = $article AND object_type = 'post' AND version = '" . Repository::version() . "'" );
+fresh();
+fetch( '/raising-hens/' );
+test( 'row stored after a visit', 1 === $rows() );
+$wpdb->query( $wpdb->prepare( "UPDATE $table SET data = REPLACE( data, 'Raising Hens', 'FROM THE TABLE' ) WHERE object_id = %d AND object_type = 'post'", $article ) );
+test( 'pages are served from the row', str_contains( (string) tag( fetch( '/raising-hens/' ), $TITLE ), 'FROM THE TABLE' ) );
+wp_update_post( array( 'ID' => $article, 'post_title' => 'Keeping Hens' ) );
+test( 'saving refreshes it', str_starts_with( (string) tag( fetch( '/raising-hens/' ), $TITLE ), 'Keeping Hens' ) );
+Settings::update( array( 'separator' => '|' ) );
+test( 'a settings change reaches every page', str_contains( (string) tag( fetch( '/raising-hens/' ), $TITLE ), ' | ' ) );
+update_option( 'blogname', 'New Name' );
+test( 'a new site name reaches every page', str_ends_with( (string) tag( fetch( '/raising-hens/' ), $TITLE ), '| New Name' ) );
+$secret = wp_insert_post( array( 'post_title' => 'Locked', 'post_status' => 'publish', 'post_password' => 'x', 'post_content' => 'TOPSECRET words here' ) );
+test( 'protected text never leaks', ! str_contains( fetch( '/locked/' )->body, 'TOPSECRET' ) );
+
+section( 'Sitemaps and robots.txt' );
+$index = fetch( '/sitemap_index.xml' );
+test( 'index is XML', 200 === $index->code && (bool) simplexml_load_string( $index->body ) && str_contains( $index->headers, 'application/xml' ), $index->code );
+test( 'index lists posts, pages and categories', str_contains( $index->body, '/post-sitemap.xml' ) && str_contains( $index->body, '/page-sitemap.xml' ) && str_contains( $index->body, '/category-sitemap.xml' ) );
+preg_match_all( '#<loc>(.*?)</loc>#', $index->body, $m );
+foreach ( $m[1] as $url ) {
+	$map = fetch( $url );
+	test( "$url works", 200 === $map->code && (bool) simplexml_load_string( $map->body ), $map->code );
+}
+test( 'protected post left out', ! str_contains( fetch( '/post-sitemap.xml' )->body, '/locked/' ) );
+test( 'stylesheet loads', (bool) simplexml_load_string( fetch( '/rustseo-sitemap.xsl' )->body ) );
+test( 'old WordPress address redirects', 301 === fetch( '/wp-sitemap.xml' )->code );
+test( 'unknown sitemap is a 404', 404 === fetch( '/nope-sitemap.xml' )->code );
+Settings::update( array( 'block_ai_training' => true, 'robots_custom' => "User-agent: *\nDisallow: /private/" ) );
+$robots = fetch( '/robots.txt' )->body;
+test( 'robots.txt', str_contains( $robots, 'Sitemap: ' . home_url( '/sitemap_index.xml' ) ) && str_contains( $robots, 'User-agent: GPTBot' ) && str_contains( $robots, '/private/' ) && 1 === substr_count( $robots, 'Sitemap:' ), $robots );
+
+section( 'Redirects' );
+$to = static fn( $path ) => str_replace( home_url(), '', fetch( $path )->location );
+wp_update_post( array( 'ID' => $article, 'post_name' => 'keeping-hens' ) );
+$r = fetch( '/raising-hens/' );
+test( 'changing an address adds a redirect', 301 === $r->code && home_url( '/keeping-hens/' ) === $r->location, array( $r->code, $r->location ) );
+wp_update_post( array( 'ID' => $article, 'post_name' => 'happy-hens' ) );
+test( 'chains collapse into one hop', '/happy-hens/' === $to( '/raising-hens/' ), $to( '/raising-hens/' ) );
+wp_update_post( array( 'ID' => $article, 'post_name' => 'raising-hens' ) );
+test( 'going back does not loop', 200 === fetch( '/raising-hens/' )->code && '/raising-hens/' === $to( '/happy-hens/' ), $to( '/happy-hens/' ) );
+wp_update_post( array( 'ID' => $parent, 'post_name' => 'story' ) );
+test( 'moving a parent redirects its children', '/story/team/' === $to( '/about/team/' ), $to( '/about/team/' ) );
+wp_update_term( $hens, 'category', array( 'slug' => 'chickens' ) );
+test( 'renaming a category redirects', '/category/animals/chickens/' === $to( '/category/animals/hens/' ), $to( '/category/animals/hens/' ) );
+Redirects::save( array( 'source' => home_url( '/Old Page/' ), 'target' => '/story/', 'code' => 302 ) );
+test( 'case, spaces and slashes match', '/story/' === $to( '/old%20page' ) );
+test( 'query strings carry over intact', '/story/?utm=a%20b' === $to( '/old%20page?utm=a%20b' ), $to( '/old%20page?utm=a%20b' ) );
+Redirects::save( array( 'source' => '^/shop/(.*)$', 'target' => '/store/$1', 'is_regex' => true ) );
+test( 'patterns', '/store/eggs' === $to( '/shop/eggs' ), $to( '/shop/eggs' ) );
+Redirects::save( array( 'source' => '^/go/(.*)$', 'target' => '$1', 'is_regex' => true ) );
+test( 'a pattern cannot send visitors to any site', str_starts_with( fetch( '/go/https://evil.test' )->location, home_url( '/' ) ), fetch( '/go/https://evil.test' )->location );
+Redirects::save( array( 'source' => '/gone', 'code' => 410 ) );
+test( '410 status', 410 === fetch( '/gone/' )->code, fetch( '/gone/' )->code );
+Redirects::save( array( 'source' => '/a', 'target' => '/b' ) );
+test( 'loops are refused', is_wp_error( Redirects::save( array( 'source' => '/b', 'target' => '/a' ) ) ) && is_wp_error( Redirects::save( array( 'source' => '/c', 'target' => '/c/' ) ) ) );
+test( 'bad patterns are refused', is_wp_error( Redirects::save( array( 'source' => '^/(', 'target' => '/x', 'is_regex' => true ) ) ) );
+$csv = rest( 'POST', '/rustseo/v1/redirects/import', array( 'csv' => "source,target,code\n/one,/story/,301\n\"/two, too\",https://example.com/x,302\n/bad,,301" ) );
+test( 'CSV import', 2 === $csv->data['added'] && array( 4 ) === $csv->data['failed'], $csv->data );
+wp_trash_post( $faq );
+test( 'removed pages are offered a redirect', array( '/faq' ) === array_column( rest( 'GET', '/rustseo/v1/redirects' )->data['removed'], 'path' ), rest( 'GET', '/rustseo/v1/redirects' )->data['removed'] );
+fetch( '/broken-link/' );
+fetch( '/broken-link/' );
+fetch( '/wp-login.php.bak' );
+$log = rest( 'GET', '/rustseo/v1/notfound' )->data['rows'];
+$hit = array_column( $log, null, 'url' )['/broken-link/'] ?? array();
+test( '404 log counts visits', 2 === (int) ( $hit['hits'] ?? 0 ), $log );
+test( '404 log skips probes', ! array_filter( $log, static fn( $l ) => str_contains( $l['url'], '.bak' ) ) );
+
+section( 'Headless' );
+$head = json_decode( fetch( '/wp-json/rustseo/v1/head?url=/raising-hens/' )->body, true );
+test( 'address lookup', str_starts_with( $head['title'] ?? '', 'Keeping Hens' ) && ! empty( $head['schema']['@graph'] ), $head );
+$wpdb->query( "DELETE FROM $table" );
+foreach ( array( '/' => 'New Name', '/category/animals/' => 'Animals', '/author/admin/' => 'admin', '/story/team/' => 'Team' ) as $path => $starts ) {
+	$got = json_decode( fetch( '/wp-json/rustseo/v1/head?url=' . rawurlencode( home_url( $path ) ) )->body, true );
+	test( "lookup of $path before it is indexed", str_starts_with( $got['title'] ?? '', $starts ), $got );
+}
+test( 'other sites are refused', 404 === fetch( '/wp-json/rustseo/v1/head?url=https://example.com/' )->code );
+$draft = wp_insert_post( array( 'post_title' => 'Draft', 'post_status' => 'draft', 'post_content' => 'x' ) );
+test( 'drafts are refused', 404 === fetch( "/wp-json/rustseo/v1/head?url=/?p=$draft" )->code );
+$item = json_decode( fetch( "/wp-json/wp/v2/posts/$article" )->body, true );
+test( 'posts carry rustseo_head but not private fields', ! empty( $item['rustseo_head']['title'] ) && ! isset( $item['rustseo'] ) );
+
+update_option( 'permalink_structure', '' );
+fresh();
+test( 'works without readable addresses', str_starts_with( json_decode( fetch( '/?rest_route=/rustseo/v1/head&url=' . rawurlencode( "/?p=$article" ) )->body, true )['title'] ?? '', 'Keeping Hens' ) && home_url( "/?p=$article" ) === tag( fetch( "/?p=$article" ), $CANON ) );
+update_option( 'permalink_structure', '/%postname%/' );
+fresh();
+
+section( 'Permissions' );
+$ids = array();
+foreach ( array( 'author', 'editor', 'rustseo_editor', 'rustseo_manager' ) as $role ) {
+	$ids[ $role ] = username_exists( "t_$role" ) ?: wp_insert_user( array( 'user_login' => "t_$role", 'user_pass' => wp_generate_password(), 'role' => $role ) );
+}
+$can = static fn( $role, $method, $path, $data = array() ) => rest( $method, $path, $data, $ids[ $role ] ?? 0 )->code < 400;
+test( 'settings: manager yes, others no', $can( 'rustseo_manager', 'GET', '/rustseo/v1/settings' ) && ! $can( 'rustseo_editor', 'GET', '/rustseo/v1/settings' ) && ! $can( 'editor', 'GET', '/rustseo/v1/settings' ) && ! $can( 'nobody', 'GET', '/rustseo/v1/settings' ) );
+test( 'redirects: SEO Editor yes, Editor no', $can( 'rustseo_editor', 'GET', '/rustseo/v1/redirects' ) && ! $can( 'editor', 'GET', '/rustseo/v1/redirects' ) );
+test( '.htaccess: only administrators', ! $can( 'rustseo_manager', 'GET', '/rustseo/v1/htaccess' ) && 200 === rest( 'GET', '/rustseo/v1/htaccess' )->code );
+$own = wp_insert_post( array( 'post_title' => 'Mine', 'post_status' => 'publish', 'post_author' => $ids['author'] ) );
+rest( 'POST', "/wp/v2/posts/$own", array( 'rustseo' => array( 'title' => 'My title', 'canonical' => 'https://evil.test/' ) ), $ids['author'] );
+test( 'authors set titles but not canonicals', 'My title' === Fields::get( 'post', $own, 'title' ) && '' === Fields::get( 'post', $own, 'canonical' ) );
+rest( 'POST', "/wp/v2/posts/$article", array( 'rustseo' => array( 'title' => 'Hacked' ) ), $ids['author'] );
+test( 'authors cannot touch other posts', 'Hacked' !== Fields::get( 'post', $article, 'title' ) );
+
+section( 'Safe .htaccess editing' );
+$file = sys_get_temp_dir() . '/rustseo-test-htaccess';
+file_put_contents( $file, 'ORIGINAL' );
+add_filter( 'rustseo_htaccess_path', static fn() => $file );
+// Pretend to be a server that breaks when the file contains BROKEN.
+add_filter( 'pre_http_request', static fn() => array( 'headers' => array(), 'body' => '', 'cookies' => array(), 'response' => array( 'code' => str_contains( file_get_contents( $file ), 'BROKEN' ) ? 500 : 200, 'message' => '' ) ) );
+test( 'a good edit is kept', 200 === rest( 'POST', '/rustseo/v1/htaccess', array( 'content' => 'BETTER' ) )->code && 'BETTER' === file_get_contents( $file ) );
+$bad = rest( 'POST', '/rustseo/v1/htaccess', array( 'content' => 'BROKEN' ) );
+test( 'a bad edit is undone', 422 === $bad->code && 'BETTER' === file_get_contents( $file ), $bad );
+unlink( $file );
+
+section( 'Settings' );
+$saved = Settings::update( array( 'separator' => 'nonsense', 'pt_post_title' => '%%title%% <script>x</script> %%category%%', 'made_up' => 1 ) );
+test( 'values are cleaned', '-' === $saved['separator'] && '%%title%% %%category%%' === $saved['pt_post_title'] && ! isset( $saved['made_up'] ), array( $saved['separator'], $saved['pt_post_title'] ) );
+
+foreach ( $ids as $id ) {
+	wp_delete_user( $id );
+}
+delete_option( 'rustseo' );
+Repository::expire_all();
+echo "\n$pass passed, $fail failed\n";
+exit( $fail ? 1 : 0 );

@@ -1,0 +1,232 @@
+<?php
+namespace RustSEO\Modules;
+
+use RustSEO\Core\{Fields, Module, Plugin, Settings};
+
+defined( 'ABSPATH' ) || exit;
+
+/**
+ * XML sitemaps at /sitemap_index.xml, with images.
+ *
+ * Addresses are matched directly from the request rather than through rewrite
+ * rules, so there is never a "save your permalinks" step.
+ */
+class Sitemaps extends Module {
+
+	const PER_PAGE = 1000;
+
+	public function hooks() {
+		// Any content change makes every cached sitemap stale.
+		foreach ( array( 'save_post', 'deleted_post', 'edited_term', 'created_term', 'delete_term', 'rustseo_settings_saved', 'rustseo_fields_saved', 'permalink_structure_changed' ) as $hook ) {
+			add_action( $hook, array( $this, 'expire' ), 99, 0 );
+		}
+	}
+
+	public function front_hooks() {
+		// Settings can't be read yet: post types and translations load on init.
+		add_filter( 'wp_sitemaps_enabled', static fn( $on ) => Settings::get( 'sitemap_on' ) ? false : $on );
+		add_action( 'wp_loaded', array( $this, 'serve' ), 20 );
+	}
+
+	public static function url( $name = 'sitemap_index' ) {
+		return home_url( "/$name.xml" );
+	}
+
+	public function expire() {
+		static $done = false;
+		if ( ! $done ) {
+			$done = true;
+			update_option( 'rustseo_sitemap_v', time() . wp_rand( 100, 999 ), true );
+		}
+	}
+
+	public function serve() {
+		if ( ! Settings::get( 'sitemap_on' ) ) {
+			return;
+		}
+		$path = Plugin::request_path();
+		if ( ! preg_match( '#^/(?:(wp-sitemap|sitemap)|(sitemap_index)|rustseo-(sitemap)|([\w-]+)-sitemap(\d*))\.(xml|xsl)$#', $path, $m ) ) {
+			return;
+		}
+		if ( 'xsl' === $m[6] ) {
+			if ( ! empty( $m[3] ) ) {
+				$this->send( self::stylesheet(), 'text/xsl' );
+			}
+			return;
+		}
+		if ( ! empty( $m[1] ) ) {
+			wp_safe_redirect( self::url(), 301, 'RustSEO' );
+			exit;
+		}
+		if ( ! empty( $m[2] ) ) {
+			$this->send( $this->cached( 'index', fn() => $this->index() ) );
+		}
+		$page = max( 1, (int) ( $m[5] ?? 1 ) );
+		$body = $this->cached( "{$m[4]}_$page", fn() => $this->urlset( $m[4], $page ) );
+		if ( $body ) {
+			$this->send( $body );
+		}
+		// Unknown or empty sitemap: fall through to a normal 404.
+	}
+
+	private function send( $body, $type = 'application/xml' ) {
+		status_header( 200 );
+		header( "Content-Type: $type; charset=UTF-8" );
+		header( 'X-Robots-Tag: noindex, follow' );
+		echo $body; // phpcs:ignore WordPress.Security.EscapeOutput -- escaped while building.
+		exit;
+	}
+
+	private function cached( $key, $build ) {
+		$key  = 'rustseo_map_' . md5( $key . get_option( 'rustseo_sitemap_v', '0' ) );
+		$body = get_transient( $key );
+		if ( false === $body ) {
+			$body = $build();
+			set_transient( $key, $body, HOUR_IN_SECONDS );
+		}
+		return $body;
+	}
+
+	/** Types included in the sitemap. */
+	private function post_types() {
+		return array_filter( array_keys( Plugin::post_types() ), static fn( $t ) => ! Settings::get( "pt_{$t}_noindex" ) && ! in_array( $t, (array) Settings::get( 'sitemap_skip' ), true ) );
+	}
+
+	private function taxonomies() {
+		return array_filter( array_keys( Plugin::taxonomies() ), static fn( $t ) => ! Settings::get( "tax_{$t}_noindex" ) && ! in_array( $t, (array) Settings::get( 'sitemap_skip' ), true ) );
+	}
+
+	private static function header( $root ) {
+		return '<?xml version="1.0" encoding="UTF-8"?>' . "\n" . '<?xml-stylesheet type="text/xsl" href="' . esc_url( home_url( '/rustseo-sitemap.xsl' ) ) . '"?>' . "\n" . $root . "\n";
+	}
+
+	private function index() {
+		$items = array();
+		foreach ( $this->post_types() as $type ) {
+			$count = $this->post_query( $type, 1, true );
+			for ( $i = 1; $i <= ceil( $count / self::PER_PAGE ); $i++ ) {
+				$items[] = array( $type . '-sitemap' . ( $i > 1 ? $i : '' ), get_lastpostmodified( 'gmt', $type ) );
+			}
+		}
+		foreach ( $this->taxonomies() as $tax ) {
+			$count = (int) wp_count_terms( array( 'taxonomy' => $tax, 'hide_empty' => true ) );
+			for ( $i = 1; $i <= ceil( $count / self::PER_PAGE ); $i++ ) {
+				$items[] = array( $tax . '-sitemap' . ( $i > 1 ? $i : '' ), '' );
+			}
+		}
+		if ( ! Settings::get( 'author_noindex' ) ) {
+			$items[] = array( 'author-sitemap', '' );
+		}
+		$xml = self::header( '<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' );
+		foreach ( apply_filters( 'rustseo_sitemap_index', $items ) as $item ) {
+			$xml .= '<sitemap><loc>' . esc_url( self::url( $item[0] ) ) . '</loc>' . self::lastmod( $item[1] ) . "</sitemap>\n";
+		}
+		return $xml . '</sitemapindex>';
+	}
+
+	private static function lastmod( $gmt ) {
+		$time = $gmt && ! str_starts_with( $gmt, '0000' ) ? strtotime( $gmt . ' UTC' ) : 0;
+		return $time ? '<lastmod>' . gmdate( DATE_W3C, $time ) . '</lastmod>' : '';
+	}
+
+	/** Published, indexable, not password protected. Returns posts, or a count. */
+	private function post_query( $type, $page, $count = false ) {
+		global $wpdb;
+		$where = $wpdb->prepare(
+			"FROM $wpdb->posts p LEFT JOIN $wpdb->postmeta m ON m.post_id = p.ID AND m.meta_key = %s
+			WHERE p.post_type = %s AND p.post_status = 'publish' AND p.post_password = '' AND ( m.meta_value IS NULL OR m.meta_value <> '1' )",
+			Fields::PREFIX . 'noindex',
+			$type
+		);
+		// phpcs:disable WordPress.DB -- table names only; values are prepared above.
+		if ( $count ) {
+			return (int) $wpdb->get_var( "SELECT COUNT(*) $where" );
+		}
+		$ids = $wpdb->get_col( "SELECT p.ID $where ORDER BY p.post_modified_gmt DESC, p.ID DESC" . $wpdb->prepare( ' LIMIT %d OFFSET %d', self::PER_PAGE, ( $page - 1 ) * self::PER_PAGE ) );
+		// phpcs:enable
+		return $ids ? get_posts( array( 'post_type' => $type, 'post__in' => $ids, 'orderby' => 'post__in', 'posts_per_page' => -1, 'post_status' => 'publish', 'ignore_sticky_posts' => true, 'suppress_filters' => false ) ) : array();
+	}
+
+	private function urlset( $name, $page ) {
+		$rows = array();
+		if ( in_array( $name, $this->post_types(), true ) ) {
+			if ( 'page' === $name && 1 === $page && 'page' !== get_option( 'show_on_front' ) ) {
+				$rows[] = array( 'loc' => home_url( '/' ), 'mod' => get_lastpostmodified( 'gmt' ) );
+			}
+			foreach ( $this->post_query( $name, $page ) as $post ) {
+				$url       = get_permalink( $post );
+				$canonical = Fields::get( 'post', $post->ID, 'canonical' );
+				if ( $canonical && untrailingslashit( $canonical ) !== untrailingslashit( $url ) ) {
+					continue; // Points elsewhere, so it does not belong here.
+				}
+				$rows[] = array( 'loc' => $url, 'mod' => $post->post_modified_gmt, 'images' => Settings::get( 'sitemap_images' ) ? $this->images( $post ) : array() );
+			}
+		} elseif ( in_array( $name, $this->taxonomies(), true ) ) {
+			$terms = get_terms( array( 'taxonomy' => $name, 'hide_empty' => true, 'number' => self::PER_PAGE, 'offset' => ( $page - 1 ) * self::PER_PAGE ) );
+			foreach ( is_array( $terms ) ? $terms : array() as $term ) {
+				$url = get_term_link( $term );
+				if ( is_string( $url ) && '1' !== Fields::get( 'term', $term->term_id, 'noindex' ) ) {
+					$rows[] = array( 'loc' => $url );
+				}
+			}
+		} elseif ( 'author' === $name && 1 === $page && ! Settings::get( 'author_noindex' ) ) {
+			foreach ( get_users( array( 'has_published_posts' => array( 'post' ), 'number' => self::PER_PAGE, 'fields' => array( 'ID' ) ) ) as $user ) {
+				$rows[] = array( 'loc' => get_author_posts_url( $user->ID ) );
+			}
+		}
+		$rows = apply_filters( 'rustseo_sitemap_urls', $rows, $name, $page );
+		if ( ! $rows ) {
+			return '';
+		}
+		$xml = self::header( '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">' );
+		foreach ( $rows as $row ) {
+			$xml .= '<url><loc>' . esc_url( $row['loc'] ) . '</loc>' . self::lastmod( $row['mod'] ?? '' );
+			foreach ( $row['images'] ?? array() as $image ) {
+				$xml .= '<image:image><image:loc>' . esc_url( $image ) . '</image:loc></image:image>';
+			}
+			$xml .= "</url>\n";
+		}
+		return $xml . '</urlset>';
+	}
+
+	private function images( $post ) {
+		$images = array( (string) get_the_post_thumbnail_url( $post, 'full' ) );
+		if ( preg_match_all( '/<img[^>]+src=["\']([^"\']+)["\']/i', $post->post_content, $m ) ) {
+			$images = array_merge( $images, $m[1] );
+		}
+		$images = array_filter( $images, static fn( $u ) => $u && ! str_starts_with( $u, 'data:' ) );
+		$images = array_map( static fn( $u ) => str_starts_with( $u, '/' ) && ! str_starts_with( $u, '//' ) ? home_url( $u ) : $u, $images );
+		return array_slice( array_unique( $images ), 0, 50 );
+	}
+
+	/** Makes the XML readable when a person opens it. */
+	private static function stylesheet() {
+		return '<?xml version="1.0" encoding="UTF-8"?>
+<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:s="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1" exclude-result-prefixes="s image">
+<xsl:output method="html" encoding="UTF-8" indent="yes" doctype-system="about:legacy-compat"/>
+<xsl:template match="/"><html><head><title>Sitemap</title><meta name="viewport" content="width=device-width,initial-scale=1"/><style>
+body{font:15px/1.5 system-ui,sans-serif;color:#1f2328;margin:0 auto;padding:32px 20px;max-width:960px}h1{font-size:24px;margin:0 0 4px}p{color:#5b6169;margin:0 0 24px}
+table{width:100%;border-collapse:collapse}th{text-align:left;font-weight:600;border-bottom:2px solid #b4471b;padding:8px}td{border-bottom:1px solid #e4e6e9;padding:8px;word-break:break-all}td+td{white-space:nowrap;word-break:normal}a{color:#9a3a14;text-decoration:none}a:hover{text-decoration:underline}
+</style></head><body><h1>Sitemap</h1><p>This file tells search engines which pages to visit. <xsl:value-of select="count(//s:loc)"/> entries.</p>
+<table><thead><tr><th>Address</th><th>Images</th><th>Updated</th></tr></thead><tbody>
+<xsl:for-each select="//s:sitemap|//s:url"><tr><td><a href="{s:loc}"><xsl:value-of select="s:loc"/></a></td><td><xsl:value-of select="count(image:image)"/></td><td><xsl:value-of select="substring(s:lastmod,1,10)"/></td></tr></xsl:for-each>
+</tbody></table></body></html></xsl:template></xsl:stylesheet>';
+	}
+
+	public function settings() {
+		$options = wp_list_pluck( Plugin::post_types(), 'label' ) + wp_list_pluck( Plugin::taxonomies(), 'label' );
+		return array(
+			array(
+				'tab'    => 'sitemaps',
+				'title'  => __( 'XML sitemap', 'rustseo' ),
+				/* translators: %s: sitemap address */
+				'desc'   => sprintf( __( 'Yours is at %s. Anything hidden from search engines is left out automatically.', 'rustseo' ), self::url() ),
+				'fields' => array(
+					array( 'id' => 'sitemap_on', 'type' => 'toggle', 'label' => __( 'Publish a sitemap', 'rustseo' ), 'default' => true ),
+					array( 'id' => 'sitemap_images', 'type' => 'toggle', 'label' => __( 'List images too', 'rustseo' ), 'default' => true ),
+					array( 'id' => 'sitemap_skip', 'type' => 'checks', 'label' => __( 'Leave these out', 'rustseo' ), 'options' => $options ),
+				),
+			),
+		);
+	}
+}

@@ -1,0 +1,80 @@
+<?php
+/**
+ * Plugin Name:       RustSEO
+ * Description:       Fast, complete SEO: titles, schema, sitemaps, share cards, breadcrumbs, redirects and a 404 log. Every feature included. No upsells, no ads, no tracking.
+ * Version:           0.1.0
+ * Requires at least: 6.5
+ * Requires PHP:      8.2
+ * Author:            RustBiz
+ * License:           GPL-2.0-or-later
+ * License URI:       https://www.gnu.org/licenses/gpl-2.0.html
+ * Text Domain:       rustseo
+ *
+ * ---------------------------------------------------------------------------
+ * HOW THIS PLUGIN IS PUT TOGETHER (read this before adding a feature)
+ * ---------------------------------------------------------------------------
+ * includes/Core/     Shared services. Modules depend on these, never on each
+ *                    other's internals.
+ *   Plugin.php       Boots everything. Holds the module list.
+ *   Module.php       Base class every feature extends.
+ *   Settings.php     One option (`rustseo`), described by a schema. Any field a
+ *                    module declares in settings() gets a default, sanitising
+ *                    and a control on the settings screen automatically.
+ *   Fields.php       Per-post / per-term SEO fields (`_rustseo_*` meta).
+ *   Context.php      Answers "what is this page?": title, description,
+ *                    canonical, image, robots.
+ *   Roles.php        Capabilities, SEO Manager and SEO Editor.
+ *   Variables.php    %%title%%, %%sitename%%... template tags.
+ *   Text.php         Plain-text and keyword helpers.
+ *   Database.php     Custom tables and upgrades.
+ * includes/Indexables/  Computed SEO data, one table row per page.
+ *   Builder.php      Computes a page's data. Add new per-page output here.
+ *   Repository.php   Reads, stores and resolves rows.
+ *   Watcher.php      Drops rows when something they depend on changes.
+ * includes/Modules/  One file per feature.
+ * assets/js/         No build step: plain JS on WordPress's bundled React.
+ *   ui.js            Shared components (previews, fields, dialogs).
+ *   editor.js        The SEO panel for posts and terms.
+ *   admin.js         Admin app shell and view registry.
+ *   views/*.js       One file per admin screen.
+ *
+ * TO ADD A FEATURE: create includes/Modules/MyThing.php extending Module, then
+ * add 'MyThing' to Plugin::MODULES (or use the `rustseo_modules` filter from
+ * another plugin).
+ * TO ADD A SCREEN: create assets/js/views/mything.js that calls
+ * RustSEO.registerView(), then add 'mything' to Admin::VIEWS.
+ * TO TEST: tests/run.php against a throwaway WordPress install. See its header.
+ *
+ * @package RustSEO
+ */
+
+defined( 'ABSPATH' ) || exit;
+
+define( 'RUSTSEO_VERSION', '0.1.0' );
+define( 'RUSTSEO_FILE', __FILE__ );
+define( 'RUSTSEO_DIR', plugin_dir_path( __FILE__ ) );
+define( 'RUSTSEO_URL', plugin_dir_url( __FILE__ ) );
+
+// RustSEO\Core\Settings -> includes/Core/Settings.php.
+spl_autoload_register(
+	static function ( $class ) {
+		if ( ! str_starts_with( $class, 'RustSEO\\' ) ) {
+			return;
+		}
+		$file = RUSTSEO_DIR . 'includes/' . str_replace( '\\', '/', substr( $class, 8 ) ) . '.php';
+		if ( is_readable( $file ) ) {
+			require $file;
+		}
+	}
+);
+
+/**
+ * Template tag: print the breadcrumb trail anywhere in a theme.
+ *
+ * Usage: <?php if ( function_exists( 'rustseo_breadcrumbs' ) ) rustseo_breadcrumbs(); ?>
+ */
+function rustseo_breadcrumbs() {
+	echo \RustSEO\Modules\Breadcrumbs::render(); // phpcs:ignore WordPress.Security.EscapeOutput -- escaped in render().
+}
+
+RustSEO\Core\Plugin::boot();
