@@ -14,6 +14,12 @@ final class Settings {
 	private static $values   = null;
 	private static $defaults = null;
 
+	/** Drop remembered values, for when the option or the current site changes underneath us. */
+	public static function forget() {
+		self::$values   = null;
+		self::$defaults = null;
+	}
+
 	/** Sections declared by every module. */
 	public static function sections() {
 		$sections = array();

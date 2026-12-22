@@ -49,6 +49,9 @@ final class Plugin {
 	}
 
 	public static function load() {
+		foreach ( array( 'switch_blog', 'delete_option_rustseo' ) as $hook ) {
+			add_action( $hook, array( Settings::class, 'forget' ), 10, 0 );
+		}
 		Fields::hooks();
 		Roles::hooks();
 		\RustSEO\Indexables\Watcher::hooks();
