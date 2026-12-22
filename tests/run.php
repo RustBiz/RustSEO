@@ -38,6 +38,11 @@ function test( $name, $ok, $detail = '' ) {
 		echo "  FAIL  $name" . ( '' !== $detail ? "\n        got: " . substr( is_string( $detail ) ? $detail : wp_json_encode( $detail ), 0, 600 ) : '' ) . "\n";
 	}
 }
+/** On a network, deleting a user from one site keeps the account, and the next run would trip over it. */
+function remove_user( $id ) {
+	require_once ABSPATH . 'wp-admin/includes/ms.php';
+	is_multisite() ? wpmu_delete_user( $id ) : wp_delete_user( $id );
+}
 function section( $name ) {
 	echo "$name\n";
 }
@@ -464,7 +469,18 @@ $s = $new( 'From SEOPress' );
 $meta( $s, array( '_seopress_titles_title' => '%%post_title%% %%sep%% %%sitetitle%%', '_seopress_robots_index' => 'yes', '_seopress_redirections_enabled' => '', '_seopress_analysis_target_kw' => 'one,two' ) );
 $old = wp_insert_post( array( 'post_title' => 'sp-old', 'post_status' => 'publish', 'post_type' => 'seopress_404' ) );
 $meta( $old, array( '_seopress_redirections_enabled' => 'yes', '_seopress_redirections_value' => 'https://example.com/new', '_seopress_redirections_type' => '302' ) );
+$ours = array( 'verify_google', '404_title', 'org_email' );
+update_option( 'rustseo', array_diff_key( (array) get_option( 'rustseo', array() ), array_flip( $ours ) ) );
+Settings::forget();
+update_option( 'seopress_advanced_option_name', array( 'seopress_advanced_advanced_google' => 'code-from-sp' ) );
+update_option( 'seopress_titles_option_name', array( 'seopress_titles_archives_404_title' => 'Lost %%sep%% %%sitetitle%%' ) );
+update_option( 'seopress_social_option_name', array( 'seopress_social_knowledge_email' => 'sp@farm.test' ) );
 $run( 'seopress' );
+test( 'SEOPress: verification and smaller settings', array( 'code-from-sp', 'Lost %%sep%% %%sitename%%', 'sp@farm.test' ) === array_map( array( Settings::class, 'get' ), $ours ), array_map( array( Settings::class, 'get' ), $ours ) );
+Settings::update( array_fill_keys( $ours, '' ) );
+foreach ( array( 'advanced', 'titles', 'social' ) as $name ) {
+	delete_option( "seopress_{$name}_option_name" );
+}
 $got = $get( $s );
 test( 'SEOPress', '%%title%% %%sep%% %%sitename%%' === $got['title'] && '1' === $got['noindex'] && 'one,two' === $got['focus'] && 'https://example.com/new' === fetch( '/sp-old' )->location, $got );
 
@@ -746,7 +762,7 @@ $shown = static fn() => ! RustSEO\Indexables\Repository::get( RustSEO\Core\Conte
 test( 'until a post is theirs', $shown() );
 wp_delete_post( $given, true );
 test( 'and again when it is gone', ! $shown() );
-wp_delete_user( $quiet );
+remove_user( $quiet );
 
 section( 'Sitemaps and links' );
 test( 'categories and authors have dates', 1 === preg_match( "#/category/animals/$bird/</loc><lastmod>#", fetch( '/category-sitemap.xml' )->body ) && str_contains( fetch( '/author-sitemap.xml' )->body, '<lastmod>' ) );
@@ -812,6 +828,49 @@ test( 'Rank Math', '%%field:color%% %%terms:genre%% %%date%%  100%' === $tags( '
 test( 'SEOPress', '%%field:my_key2%% %%terms:genre%% %%excerpt%% ' === $tags( 'seopress', '%%_cf_my_key2%% %%_ct_genre%% %%post_content%% %%siteurl%%' ), $tags( 'seopress', '%%_cf_my_key2%% %%_ct_genre%% %%post_content%% %%siteurl%%' ) );
 test( 'Yoast', '%%field:x%% %%categories%% ' === $tags( 'yoast', '%%cf_x%% %%category%% %%ct_desc_x%%' ) );
 
+test( 'SEOPress: first tag only', '%%tag%%' === $tags( 'seopress', '%%post_tag%%' ) );
+
+section( 'Something new at an old address' );
+$old = wp_insert_post( array( 'post_type' => 'page', 'post_title' => 'Barn', 'post_name' => 'barn', 'post_status' => 'publish' ) );
+wp_update_post( array( 'ID' => $old, 'post_name' => 'big-barn' ) );
+fresh();
+test( 'renaming leaves a redirect', home_url( '/big-barn/' ) === fetch( '/barn/' )->location );
+$new_barn = wp_insert_post( array( 'post_type' => 'page', 'post_title' => 'New barn', 'post_name' => 'barn', 'post_status' => 'draft' ) );
+fresh();
+test( 'a draft does not disturb it', home_url( '/big-barn/' ) === fetch( '/barn/' )->location );
+wp_publish_post( $new_barn );
+fresh();
+test( 'a new page there can be seen', str_contains( fetch( '/barn/' )->body, 'New barn' ), fetch( '/barn/' )->location );
+test( 'and the redirect is only switched off', '0' === (string) $wpdb->get_var( 'SELECT enabled FROM ' . Database::table( 'redirects' ) . " WHERE source = '/barn'" ) );
+$first = wp_insert_term( 'Silo', 'category' )['term_id'];
+wp_update_term( $first, 'category', array( 'slug' => 'tall-silo' ) );
+$second = wp_insert_term( 'Silo again', 'category', array( 'slug' => 'silo' ) )['term_id'];
+fresh();
+test( 'the same for categories', 200 === fetch( get_term_link( $second, 'category' ) )->code );
+wp_delete_term( $first, 'category' );
+wp_delete_term( $second, 'category' );
+wp_delete_post( $old, true );
+wp_delete_post( $new_barn, true );
+$wpdb->query( 'DELETE FROM ' . Database::table( 'redirects' ) . " WHERE source LIKE '%barn' OR source LIKE '%silo'" );
+
+section( 'Updating from an older version' );
+Settings::update( array( 'pt_page_desc' => '#post_content', 'pt_post_desc' => 'Love #eggs' ) );
+Fields::save( 'post', $article, array( 'description' => 'About #custom_field-color "now"' ) );
+update_option( 'rustseo_db', '2' );
+Database::maybe_upgrade();
+test( 'untranslated AIOSEO tags are repaired', '%%excerpt%%' === Settings::get( 'pt_page_desc' ) && 'Love #eggs' === Settings::get( 'pt_post_desc' ) && 'About %%field:color%% "now"' === Fields::get( 'post', $article, 'description' ), Fields::get( 'post', $article, 'description' ) );
+Fields::save( 'post', $article, array( 'description' => '' ) );
+Settings::update( array( 'pt_page_desc' => '', 'pt_post_desc' => '' ) );
+
+section( 'Clearing up after another SEO plugin' );
+update_option( 'rustseo_standby', 'Some SEO' );
+update_option( 'rewrite_rules', array( '([^/]+?)-sitemap\.xml$' => 'index.php?old_seo=$matches[1]' ) + get_option( 'rewrite_rules' ) );
+fetch( '/' );
+fresh();
+test( 'its leftover rules go', ! isset( get_option( 'rewrite_rules' )['([^/]+?)-sitemap\.xml$'] ) && false === get_option( 'rustseo_standby' ) );
+test( 'its sitemap address leads to ours', home_url( '/sitemap_index.xml' ) === fetch( '/sitemaps.xml' )->location );
+test( 'AI replies are asked for in a shape every provider accepts', 'object' === RustSEO\Modules\Ai::REPLY['type'] && false === RustSEO\Modules\Ai::REPLY['additionalProperties'] && array_keys( RustSEO\Modules\Ai::REPLY['properties'] ) === RustSEO\Modules\Ai::REPLY['required'] );
+
 section( 'Hostile input' );
 $bad   = '"><script>alert(1)</script>';
 $names = array( 'title', 'description', 'og_title', 'og_image', 'x_title', 'canonical', 'crumb', 'focus' );
@@ -853,7 +912,7 @@ $saved = Settings::update( array( 'separator' => 'nonsense', 'pt_post_title' => 
 test( 'values are cleaned', '-' === $saved['separator'] && '%%title%% %%category%%' === $saved['pt_post_title'] && ! isset( $saved['made_up'] ), array( $saved['separator'], $saved['pt_post_title'] ) );
 
 foreach ( $ids as $id ) {
-	wp_delete_user( $id );
+	remove_user( $id );
 }
 delete_option( 'rustseo' );
 Repository::expire_all();

@@ -30,7 +30,8 @@
 .rseo-subnav :is(a, button) { padding: 6px 14px; border: 0; border-radius: 99px; background: none; color: var(--ink); font-size: 14px; text-decoration: none; cursor: pointer; }
 .rseo-subnav :is(a, button):hover { background: #e4e8eb; }
 .rseo-subnav :is(a[aria-current], button[aria-pressed=true]) { background: var(--ink); color: #fff; }
-.rseo h3 { margin: 0 0 4px; font-size: 16px; }
+.rseo h2:not(.rseo-lead),
+.rseo h3 { margin: 0 0 4px; padding: 0; color: inherit; font-size: 16px; font-weight: 600; line-height: 1.4; }
 .rseo-lead { margin: 0 0 20px; font-size: 28px; font-weight: 700; letter-spacing: -.02em; line-height: 1.2; }
 .rseo-box { margin: 0 0 20px; padding: 24px; background: #fff; border: 1px solid var(--line); border-radius: 8px; }
 .rseo-box.is-fold { margin-bottom: 8px; padding: 0 24px; }
@@ -70,7 +71,7 @@
 .rseo .rseo-toggle input:checked { border-color: var(--rust); background: var(--rust); }
 .rseo .rseo-toggle input:checked::before { background: #fff; transform: translateX(16px); }
 .rseo-tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
-.rseo-tags button { padding: 3px 10px; border: 1px solid var(--line); border-radius: 99px; background: var(--soft); color: var(--ink); font-size: 12px; cursor: pointer; }
+.rseo-tags button { min-height: 24px; padding: 3px 10px; border: 1px solid var(--line); border-radius: 99px; background: var(--soft); color: var(--ink); font-size: 12px; cursor: pointer; }
 .rseo-tags button:hover { border-color: var(--rust); }
 .rseo-meter { margin-top: 6px; height: auto; }
 .rseo-meter span { display: block; height: 4px; border-radius: 2px; background: var(--good); transition: width .2s; }
@@ -86,7 +87,7 @@
 .rseo-btn.is-main { border-color: var(--rust); background: var(--rust); color: #fff; }
 .rseo-btn.is-main:hover { background: var(--rust-dark); }
 .rseo-btn:disabled { opacity: .5; cursor: default; }
-.rseo-link { padding: 0; border: 0; background: none; color: var(--rust); font-size: 13px; cursor: pointer; }
+.rseo-link { min-height: 24px; padding: 0; border: 0; background: none; color: var(--rust); font-size: 13px; cursor: pointer; }
 .rseo-link:hover { text-decoration: underline; }
 .rseo-link.is-danger { color: var(--poor); }
 .rseo-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0 0; }
@@ -168,7 +169,7 @@
 .rseo-legend a { color: var(--ink); }
 
 /* ---------- Editor panel ---------- */
-.rseo-panel h4 { margin: 20px 0 4px; font-size: 14px; }
+.rseo-panel h3 { margin: 20px 0 4px; font-size: 14px; }
 .rseo-panel .rseo-help { margin-top: 0; }
 .rseo-checks.is-tight { margin: 0 0 6px; }
 .rseo-checks.is-tight li { align-items: flex-start; padding: 7px 0; border: 0; font-size: 13px; line-height: 1.45; }
@@ -178,10 +179,10 @@
 .rseo-links li > a { display: block; color: var(--ink); font-weight: 500; }
 .rseo-section { border-bottom: 1px solid var(--line); }
 .rseo-box .rseo-section { border: 0; }
-.rseo-section h3 { margin: 0; }
-.rseo-section h3 button { display: flex; justify-content: space-between; align-items: center; width: 100%; padding: 16px 0; border: 0; background: none; color: var(--ink); font-size: 14px; font-weight: 600; text-align: left; cursor: pointer; }
-.rseo-section h3 button::after { content: ""; width: 8px; height: 8px; margin-right: 4px; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(45deg); }
-.rseo-section h3 button[aria-expanded=true]::after { transform: rotate(225deg); }
+.rseo .rseo-section h2 { margin: 0; }
+.rseo-section h2 button { display: flex; justify-content: space-between; align-items: center; width: 100%; padding: 16px 0; border: 0; background: none; color: var(--ink); font-size: 14px; font-weight: 600; text-align: left; cursor: pointer; }
+.rseo-section h2 button::after { content: ""; width: 8px; height: 8px; margin-right: 4px; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.rseo-section h2 button[aria-expanded=true]::after { transform: rotate(225deg); }
 .rseo-section-body { padding-bottom: 12px; }
 .rseo-panel { padding: 0 16px 24px; }
 #rustseo-panel .rseo-panel { max-width: 720px; padding: 0; }

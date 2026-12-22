@@ -21,6 +21,7 @@ class Redirects extends Module {
 		add_action( 'edit_terms', array( $this, 'remember_term' ), 10, 2 );
 		add_action( 'edited_term', array( $this, 'term_moved' ), 20, 3 );
 		add_action( 'transition_post_status', array( $this, 'status_changed' ), 10, 3 );
+		add_action( 'created_term', array( $this, 'term_created' ), 20, 3 );
 	}
 
 	/* ---------- Matching ---------- */
@@ -272,10 +273,32 @@ class Redirects extends Module {
 		}
 	}
 
+	/**
+	 * Something new now lives at this address, so a redirect left from before
+	 * would hide it. The rule is switched off, not deleted: the redirects screen
+	 * still shows it.
+	 */
+	private static function make_way( $url ) {
+		global $wpdb;
+		$path = is_string( $url ) ? self::normalize( $url ) : '/';
+		if ( '/' !== $path && ! str_contains( $path, '?' ) ) {
+			$wpdb->update( Database::table( 'redirects' ), array( 'enabled' => 0 ), array( 'source_hash' => md5( $path ), 'is_regex' => 0 ) );
+		}
+	}
+
+	public function term_created( $term_id, $tt_id, $taxonomy ) {
+		if ( isset( Plugin::taxonomies()[ $taxonomy ] ) ) {
+			self::make_way( get_term_link( (int) $term_id, $taxonomy ) );
+		}
+	}
+
 	/** Keep a short list of removed pages, so the redirects screen can offer to redirect them. */
 	public function status_changed( $new, $old, $post ) {
 		if ( ! isset( Plugin::post_types()[ $post->post_type ] ) || $new === $old ) {
 			return;
+		}
+		if ( 'publish' === $new ) {
+			self::make_way( get_permalink( $post ) );
 		}
 		$removed = (array) get_option( 'rustseo_removed', array() );
 		if ( 'publish' === $old && 'trash' === $new ) {

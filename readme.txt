@@ -4,7 +4,7 @@ Tags: seo, sitemap, schema, redirects, open graph
 Requires at least: 6.5
 Tested up to: 7.3
 Requires PHP: 8.3
-Stable tag: 1.1.1
+Stable tag: 1.1.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -53,6 +53,14 @@ Install RustSEO while the old one is still active, import under RustSEO > Tools,
 No. To remove everything, add define( 'RUSTSEO_DELETE_DATA', true ); to wp-config.php before you delete the plugin.
 
 == Changelog ==
+
+= 1.1.2 =
+* Fixed: a new page or category published at an address you had moved away from was hidden by the old automatic redirect. The redirect now switches itself off.
+* Fixed: AI drafts were asked for in a form OpenAI does not accept.
+* Fixed: importing from SEOPress lost site verification codes, organization details and the titles of author, date, search and "not found" pages.
+* After switching from another SEO plugin, address rules it left behind are cleared, and SEOPress's /sitemaps.xml leads to the new sitemap.
+* Descriptions showing "#post_content" after an earlier All in One SEO import repair themselves on update.
+* Easier to use with a screen reader and on small screens.
 
 = 1.1.1 =
 * Fixed: after importing from All in One SEO, pages could show "#post_content" as their description. If you imported with an earlier version, clear that text under Settings, Search results.

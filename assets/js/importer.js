@@ -32,7 +32,7 @@
 		if ( ! data ) { return h( 'p', { className: 'rseo-loading' }, __( 'Looking for data from other plugins…', 'rustseo' ) ); }
 		const sources = Object.entries( data.sources );
 		return h( 'section', { className: boxed ? 'rseo-box' : undefined },
-			boxed && h( 'h3', null, __( 'Import from another SEO plugin', 'rustseo' ) ),
+			boxed && h( 'h2', null, __( 'Import from another SEO plugin', 'rustseo' ) ),
 			h( 'p', { className: 'rseo-help' }, sources.length
 				? __( 'Brings over titles, descriptions, keyphrases, robots and canonical choices, share cards, main categories, settings and redirects. The other plugin’s data is not changed.', 'rustseo' )
 				: __( 'No data from Yoast SEO, Rank Math, All in One SEO, SEOPress or Redirection was found on this site.', 'rustseo' ) ),

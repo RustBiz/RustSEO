@@ -6,7 +6,7 @@ defined( 'ABSPATH' ) || exit;
 /** Custom tables. Bump VERSION after changing the SQL and dbDelta applies it. */
 final class Database {
 
-	const VERSION = '2';
+	const VERSION = '3';
 
 	public static function table( $name ) {
 		global $wpdb;
@@ -15,9 +15,13 @@ final class Database {
 
 	/** Runs on init, so new multisite sites and updated installs set themselves up. */
 	public static function maybe_upgrade() {
-		if ( get_option( 'rustseo_db' ) !== self::VERSION ) {
+		$from = get_option( 'rustseo_db' );
+		if ( $from !== self::VERSION ) {
 			self::install();
 			Roles::install();
+			if ( $from && $from < 3 ) {
+				\RustSEO\Modules\Importer::repair_aioseo();
+			}
 		}
 	}
 

@@ -167,7 +167,10 @@ class Importer extends Module {
 	);
 
 	/** Where a plugin means something else by the same tag. Yoast lists every category; the others give one. */
-	const TAGS_FOR = array( 'yoast' => array( 'category' => 'categories', 'tag' => 'tags' ) );
+	const TAGS_FOR = array(
+		'yoast'    => array( 'category' => 'categories', 'tag' => 'tags' ),
+		'seopress' => array( 'post_tag' => 'tag' ),
+	);
 
 	/** Plugins with data on this site, as key => [ name, posts ]. */
 	private function sources() {
@@ -238,6 +241,30 @@ class Importer extends Module {
 		'rankmath' => '/%([a-z_]+(?:\([^)]*\))?)%/i',
 		'aioseo'   => '/#((?:custom_field|tax_name)-[\w-]+|[a-z_]+)/i',
 	);
+
+	/**
+	 * Before 1.1.1 a few All in One SEO tags came over untranslated, so pages
+	 * could show "#post_content". Runs once, when an older copy is updated.
+	 */
+	public static function repair_aioseo() {
+		global $wpdb;
+		$importer         = new self();
+		$importer->source = 'aioseo';
+		$broken           = '/#(?:post_content\b|(?:custom_field|tax_name)-)/';
+		$fix              = static fn( $text ) => is_string( $text ) && preg_match( $broken, $text ) ? $importer->tags( $text ) : $text;
+		$saved            = get_option( 'rustseo' );
+		$fixed            = is_array( $saved ) ? array_map( $fix, $saved ) : $saved;
+		if ( $fixed !== $saved ) {
+			update_option( 'rustseo', $fixed );
+			Settings::forget();
+		}
+		foreach ( array( 'post' => $wpdb->postmeta, 'term' => $wpdb->termmeta ) as $kind => $table ) {
+			foreach ( $wpdb->get_results( "SELECT {$kind}_id AS id, meta_key, meta_value FROM $table WHERE meta_key LIKE '\_rustseo\_%' AND ( meta_value LIKE '%#post\_content%' OR meta_value LIKE '%#custom\_field-%' OR meta_value LIKE '%#tax\_name-%' )" ) as $row ) { // phpcs:ignore WordPress.DB
+				update_metadata( $kind, (int) $row->id, $row->meta_key, wp_slash( $fix( $row->meta_value ) ) );
+			}
+		}
+		\RustSEO\Indexables\Repository::expire_all();
+	}
 
 	/** Turn another plugin's template tags into ours. Unknown ones are dropped, except in AIOSEO's style, which looks like a hashtag. */
 	private function tags( $text ) {
@@ -609,7 +636,34 @@ class Importer extends Module {
 	private function seopress_settings() {
 		$t     = (array) get_option( 'seopress_titles_option_name', array() );
 		$s     = (array) get_option( 'seopress_social_option_name', array() );
+		$a     = (array) get_option( 'seopress_advanced_option_name', array() );
+		$on    = static fn( $set, $key ) => ! empty( $set[ $key ] ) ?: ''; // '' means "not set", so nothing of ours is changed.
 		$input = array(
+			'verify_google'     => $a['seopress_advanced_advanced_google'] ?? '',
+			'verify_bing'       => $a['seopress_advanced_advanced_bing'] ?? '',
+			'verify_yandex'     => $a['seopress_advanced_advanced_yandex'] ?? '',
+			'verify_pinterest'  => $a['seopress_advanced_advanced_pinterest'] ?? '',
+			'category_base_off' => $on( $a, 'seopress_advanced_advanced_category_url' ),
+			'clean_media'       => $on( $a, 'seopress_advanced_advanced_attachments' ),
+			'clean_emoji'       => $on( $a, 'seopress_advanced_advanced_emoji' ),
+			'404_title'         => $t['seopress_titles_archives_404_title'] ?? '',
+			'search_title'      => $t['seopress_titles_archives_search_title'] ?? '',
+			'author_title'      => $t['seopress_titles_archives_author_title'] ?? '',
+			'author_desc'       => $t['seopress_titles_archives_author_desc'] ?? '',
+			'author_noindex'    => $on( $t, 'seopress_titles_archives_author_noindex' ),
+			'author_off'        => $on( $t, 'seopress_titles_archives_author_disable' ),
+			'date_title'        => $t['seopress_titles_archives_date_title'] ?? '',
+			'date_off'          => $on( $t, 'seopress_titles_archives_date_disable' ),
+			'site_alt_name'     => $t['seopress_titles_home_site_title_alt'] ?? '',
+			'og_image'          => $s['seopress_social_facebook_img'] ?? '',
+			'org_desc'          => $s['seopress_social_knowledge_desc'] ?? '',
+			'org_email'         => $s['seopress_social_knowledge_email'] ?? '',
+			'org_phone'         => $s['seopress_social_knowledge_phone'] ?? '',
+			'org_legal'         => $s['seopress_social_knowledge_legal_name'] ?? '',
+			'org_founded'       => $s['seopress_social_knowledge_founding_date'] ?? '',
+			'org_size'          => $s['seopress_social_knowledge_employees'] ?? '',
+			'org_tax'           => $s['seopress_social_knowledge_tax_id'] ?? '',
+			'social_other'      => trim( ( $s['seopress_social_accounts_pinterest'] ?? '' ) . "\n" . ( $s['seopress_social_accounts_extra'] ?? '' ) ),
 			'separator'        => $t['seopress_titles_sep'] ?? '',
 			'home_title'       => $t['seopress_titles_home_site_title'] ?? '',
 			'home_desc'        => $t['seopress_titles_home_site_desc'] ?? '',
@@ -622,7 +676,7 @@ class Importer extends Module {
 			'social_linkedin'  => $s['seopress_social_accounts_linkedin'] ?? '',
 			'social_youtube'   => $s['seopress_social_accounts_youtube'] ?? '',
 		);
-		foreach ( array( 'single' => 'pt', 'tax' => 'tax' ) as $theirs => $ours ) {
+		foreach ( array( 'single' => 'pt', 'tax' => 'tax', 'archive' => 'archive' ) as $theirs => $ours ) {
 			foreach ( (array) ( $t[ "seopress_titles_{$theirs}_titles" ] ?? array() ) as $name => $set ) {
 				$input[ "{$ours}_{$name}_title" ]   = $set['title'] ?? '';
 				$input[ "{$ours}_{$name}_desc" ]    = $set['description'] ?? '';

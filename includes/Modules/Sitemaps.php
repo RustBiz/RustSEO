@@ -41,7 +41,7 @@ class Sitemaps extends Module {
 			return;
 		}
 		$path = Plugin::request_path();
-		if ( ! preg_match( '#^/(?:(wp-sitemap|sitemap)|(sitemap_index)|rustseo-(sitemap)|([\w-]+)-sitemap(\d*))\.(xml|xsl)$#', $path, $m ) ) {
+		if ( ! preg_match( '#^/(?:(wp-sitemap|sitemaps?)|(sitemap_index)|rustseo-(sitemap)|([\w-]+)-sitemap(\d*))\.(xml|xsl)$#', $path, $m ) ) {
 			return;
 		}
 		if ( 'xsl' === $m[6] ) {

@@ -19,7 +19,7 @@
 			}
 		};
 		return h( 'section', { className: 'rseo-box' },
-			h( 'h3', null, __( 'Prepare all pages', 'rustseo' ) ),
+			h( 'h2', null, __( 'Prepare all pages', 'rustseo' ) ),
 			h( 'p', { className: 'rseo-help' }, __( 'SEO data is worked out once and stored, the first time each page is visited. Run this to do them all now, for example after changing title templates on a large site.', 'rustseo' ) ),
 			h( 'p', { className: 'rseo-actions' }, h( 'button', { className: 'rseo-btn', disabled: state && state.busy, onClick: run }, __( 'Prepare pages', 'rustseo' ) ) ),
 			state && h( Notice, { kind: state.kind }, state.text ) );
@@ -40,7 +40,7 @@
 				() => setNote( { kind: 'poor', text: __( 'That is not a RustSEO settings file.', 'rustseo' ) } ) );
 		};
 		return h( 'section', { className: 'rseo-box' },
-			h( 'h3', null, __( 'Copy settings to another site', 'rustseo' ) ),
+			h( 'h2', null, __( 'Copy settings to another site', 'rustseo' ) ),
 			h( 'p', { className: 'rseo-help' }, __( 'Importing replaces the settings on this site.', 'rustseo' ) ),
 			h( 'p', { className: 'rseo-actions' }, h( 'button', { className: 'rseo-btn', onClick: save }, __( 'Export settings', 'rustseo' ) ), h( 'button', { className: 'rseo-btn', onClick: () => file.current.click() }, __( 'Import settings', 'rustseo' ) ) ),
 			h( 'input', { type: 'file', accept: '.json,application/json', ref: file, hidden: true, onChange: load } ),
@@ -60,7 +60,7 @@
 			api( '/htaccess', body ).then( ( r ) => { setText( r.content ); setNote( { kind: 'good', text: __( 'Saved, and the site still loads.', 'rustseo' ) } ); }, ( e ) => setNote( { kind: 'poor', text: e.message } ) ).finally( () => setBusy( false ) );
 		};
 		return h( 'section', { className: 'rseo-box' },
-			h( 'h3', null, '.htaccess' ),
+			h( 'h2', null, '.htaccess' ),
 			h( 'p', { className: 'rseo-help' }, __( 'After saving, RustSEO loads your homepage. If it fails, the old version is put back right away.', 'rustseo' ) ),
 			! data.used && h( Notice, { kind: 'ok' }, __( 'Your server does not look like Apache or LiteSpeed, so it probably ignores this file.', 'rustseo' ) ),
 			! data.writable && h( Notice, { kind: 'ok' }, __( 'WordPress is not allowed to write to this file on your server.', 'rustseo' ) ),

@@ -143,7 +143,7 @@
 			h( 'nav', { className: 'rseo-subnav', 'aria-label': __( 'Settings', 'rustseo' ) }, tabs.map( ( [ id, label ] ) => h( 'a', { key: id, href: '#/settings/' + id, 'aria-current': id === tab ? 'page' : undefined }, label ) ) ),
 			data.sections.filter( ( s ) => s.tab === tab ).map( ( s ) => s.collapsed
 				? h( 'div', { className: 'rseo-box is-fold', key: s.title }, h( Section, { title: s.title }, h( 'div', { className: 'rseo-grid' }, s.fields.map( control ) ) ) )
-				: h( 'section', { className: 'rseo-box', key: s.title }, h( 'h3', null, s.title ), s.desc && h( 'p', { className: 'rseo-help' }, s.desc ), h( 'div', { className: 'rseo-grid' }, s.fields.map( control ) ) ) ),
+				: h( 'section', { className: 'rseo-box', key: s.title }, h( 'h2', null, s.title ), s.desc && h( 'p', { className: 'rseo-help' }, s.desc ), h( 'div', { className: 'rseo-grid' }, s.fields.map( control ) ) ) ),
 			h( 'div', { className: 'rseo-save' + ( dirty || note ? ' is-up' : '' ) },
 				h( 'button', { className: 'rseo-btn is-main', disabled: ! dirty || busy, onClick: save }, __( 'Save settings', 'rustseo' ) ),
 				dirty && h( 'button', { className: 'rseo-btn', onClick: () => setValues( saved ) }, __( 'Undo changes', 'rustseo' ) ),

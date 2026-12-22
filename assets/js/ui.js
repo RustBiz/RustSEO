@@ -162,7 +162,7 @@
 	function Section( { title, open: start, children } ) {
 		const [ open, setOpen ] = useState( !! start );
 		return h( 'section', { className: 'rseo-section' },
-			h( 'h3', null, h( 'button', { type: 'button', 'aria-expanded': open, onClick: () => setOpen( ! open ) }, title ) ),
+			h( 'h2', null, h( 'button', { type: 'button', 'aria-expanded': open, onClick: () => setOpen( ! open ) }, title ) ),
 			open && h( 'div', { className: 'rseo-section-body' }, children ) );
 	}
 

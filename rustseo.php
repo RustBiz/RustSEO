@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       RustSEO
  * Description:       Fast, complete SEO: titles, schema, sitemaps, share cards, breadcrumbs, redirects, internal links and live content checks. Every feature included. No upsells, no ads, no tracking.
- * Version:           1.1.1
+ * Version:           1.1.2
  * Requires at least: 6.5
  * Requires PHP:      8.3
  * Author:            RustBiz
@@ -64,7 +64,7 @@
 
 defined( 'ABSPATH' ) || exit;
 
-define( 'RUSTSEO_VERSION', '1.1.1' );
+define( 'RUSTSEO_VERSION', '1.1.2' );
 define( 'RUSTSEO_FILE', __FILE__ );
 define( 'RUSTSEO_DIR', plugin_dir_path( __FILE__ ) );
 define( 'RUSTSEO_URL', plugin_dir_url( __FILE__ ) );

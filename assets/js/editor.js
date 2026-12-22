@@ -159,15 +159,15 @@
 		const { seo, readability, extra, stats } = report;
 		return h( wp.element.Fragment, null,
 			h( 'p', { className: 'rseo-help' }, sprintf( _n( '%d word', '%d words', stats.words, 'rustseo' ), stats.words ), ' · ', sprintf( _n( '%d minute to read', '%d minutes to read', stats.minutes, 'rustseo' ), stats.minutes ) ),
-			h( 'h4', null, h( Score, { value: seo.score, label: __( 'SEO', 'rustseo' ) } ) ),
+			h( 'h3', null, h( Score, { value: seo.score, label: __( 'SEO', 'rustseo' ) } ) ),
 			h( CheckList, { items: seo.items } ),
 			duplicates.length > 0 && h( 'p', null, duplicates.map( ( d ) => d.edit && h( 'a', { key: d.id, href: d.edit, target: '_blank', rel: 'noreferrer' }, sprintf( __( 'Open “%s”', 'rustseo' ), d.title ) ) ) ),
-			extra.map( ( e ) => h( 'div', { key: e.phrase }, h( 'h4', null, h( Score, { value: e.score, label: e.phrase } ) ), h( CheckList, { items: e.items } ) ) ),
+			extra.map( ( e ) => h( 'div', { key: e.phrase }, h( 'h3', null, h( Score, { value: e.score, label: e.phrase } ) ), h( CheckList, { items: e.items } ) ) ),
 			cfg.checks.readability && cfg.kind === 'post' && h( wp.element.Fragment, null,
-				h( 'h4', null, h( Score, { value: readability.score, label: __( 'Readability', 'rustseo' ) } ) ),
+				h( 'h3', null, h( Score, { value: readability.score, label: __( 'Readability', 'rustseo' ) } ) ),
 				readability.score === null ? h( 'p', { className: 'rseo-help' }, __( 'Write a few sentences and this will start scoring.', 'rustseo' ) ) : h( CheckList, { items: readability.items } ) ),
 			cfg.checks.inclusive && h( wp.element.Fragment, null,
-				h( 'h4', null, __( 'Inclusive language', 'rustseo' ) ),
+				h( 'h3', null, __( 'Inclusive language', 'rustseo' ) ),
 				words.length ? h( 'ul', { className: 'rseo-checks is-tight' }, words.map( ( w ) => h( 'li', { key: w.phrase, className: 'ok' }, h( 'span', null, '“' + w.phrase + '” ', w.count > 1 && `(${ w.count }) `, __( 'Consider:', 'rustseo' ) + ' ' + w.instead ) ) ) ) : h( 'p', { className: 'rseo-help' }, __( 'Nothing to point out.', 'rustseo' ) ) )
 		);
 	}

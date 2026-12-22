@@ -20,7 +20,7 @@
 			api( '/redirects', row ).then( () => { setError( '' ); onDone(); }, ( err ) => setError( err.message ) );
 		};
 		return h( 'form', { className: 'rseo-box', onSubmit: submit },
-			h( 'h3', null, row.id ? __( 'Edit redirect', 'rustseo' ) : __( 'Add a redirect', 'rustseo' ) ),
+			h( 'h2', null, row.id ? __( 'Edit redirect', 'rustseo' ) : __( 'Add a redirect', 'rustseo' ) ),
 			error && h( Notice, { kind: 'poor' }, error ),
 			h( 'div', { className: 'rseo-cols' },
 				h( Text, { label: row.is_regex ? __( 'Pattern', 'rustseo' ) : __( 'Old address', 'rustseo' ), placeholder: row.is_regex ? '^/shop/(.*)$' : '/old-page', value: row.source, onChange: set( 'source' ) } ),
@@ -63,7 +63,7 @@
 
 		return h( Fragment, null,
 			data && data.removed.length > 0 && h( 'div', { className: 'rseo-box' },
-				h( 'h3', null, __( 'Recently removed pages', 'rustseo' ) ),
+				h( 'h2', null, __( 'Recently removed pages', 'rustseo' ) ),
 				h( 'ul', { className: 'rseo-checks' }, data.removed.map( ( r ) => h( 'li', { key: r.id, className: 'ok' }, h( 'span', null, r.title, ' ', h( 'code', null, r.path ) ),
 					h( 'button', { className: 'rseo-btn', onClick: () => { setEditing( { source: r.path } ); setFormKey( formKey + 1 ); } }, __( 'Redirect', 'rustseo' ) ),
 					h( 'button', { className: 'rseo-btn', onClick: () => api( '/redirects/dismiss', { id: r.id } ).then( reload, fail ) }, __( 'Ignore', 'rustseo' ) ) ) ) ) ),

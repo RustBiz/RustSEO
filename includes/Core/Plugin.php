@@ -90,6 +90,7 @@ final class Plugin {
 		}
 
 		$standby = self::conflict();
+		self::note_switch( $standby );
 		foreach ( self::$modules as $module ) {
 			$module->hooks();
 			if ( ! $standby ) {
@@ -97,6 +98,23 @@ final class Plugin {
 			}
 			add_action( 'rest_api_init', array( $module, 'routes' ) );
 		}
+	}
+
+	/**
+	 * Some SEO plugins leave their address rules behind when switched off, and
+	 * their old sitemap addresses then show the homepage. Clear them once.
+	 */
+	private static function note_switch( $standby ) {
+		$before = (string) get_option( 'rustseo_standby', '' );
+		if ( $standby === $before ) {
+			return;
+		}
+		if ( $standby ) {
+			update_option( 'rustseo_standby', $standby, true );
+			return;
+		}
+		delete_option( 'rustseo_standby' );
+		delete_option( 'rewrite_rules' ); // WordPress rebuilds them on this same request.
 	}
 
 	/** @return Module[] */
