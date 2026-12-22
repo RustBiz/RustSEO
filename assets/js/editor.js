@@ -38,7 +38,9 @@
 			h( SearchPreview, { title, description, url: live.url || cfg.url, siteName: cfg.siteName, siteIcon: cfg.siteIcon } ),
 			h( Text, { label: __( 'Focus keyphrase', 'rustseo' ), help: __( 'What would someone search for to find this? Separate extra phrases with commas.', 'rustseo' ), value: fields.focus, onChange: ( v ) => set( 'focus', v ) } ),
 			h( Template, { label: __( 'Title in search results', 'rustseo' ), tags: TAGS, value: fields.title, placeholder: fill( cfg.templates.title, vars ), onChange: ( v ) => set( 'title', v ), meter: { value: pixels( title ), min: 200, max: TITLE_MAX, over: __( 'Too long: the end will be cut off.', 'rustseo' ) } } ),
+			h( Ideas, { kind: 'title', live, focus: vars.focus, onPick: ( v ) => set( 'title', v ) } ),
 			h( Template, { label: __( 'Description', 'rustseo' ), long: true, tags: TAGS, value: fields.description, placeholder: fill( cfg.templates.description, vars ), onChange: ( v ) => set( 'description', v ), meter: { value: description.length, min: 100, max: DESC_MAX, over: __( 'Over 160 characters: the end will be cut off.', 'rustseo' ) } } ),
+			h( Ideas, { kind: 'description', live, focus: vars.focus, onPick: ( v ) => set( 'description', v ) } ),
 			cfg.kind === 'post' && h( Toggle, { label: __( 'Cornerstone page', 'rustseo' ), help: __( 'One of the few pages you most want people to find.', 'rustseo' ), checked: fields.cornerstone === '1', onChange: ( v ) => set( 'cornerstone', v ? '1' : '' ) } )
 		);
 	}
@@ -77,6 +79,57 @@
 			error && h( Notice, { kind: 'poor' }, error ) );
 	}
 
+	/** Asks the site's own AI provider for ideas. Hidden when none is connected. */
+	function Ideas( { kind, live, focus, onPick } ) {
+		const [ state, set ] = useState( {} );
+		if ( ! cfg.ai || cfg.kind !== 'post' ) { return null; }
+		const ask = () => {
+			set( { busy: true } );
+			api( '/ai/suggest', { kind, focus, heading: live.title, content: plain( live.content ) } ).then( ( r ) => set( { ideas: r.ideas } ), ( e ) => set( { error: e.message } ) );
+		};
+		return h( 'div', { className: 'rseo-ideas' },
+			h( 'button', { type: 'button', className: 'rseo-link', disabled: state.busy, onClick: ask }, state.busy ? __( 'Thinking…', 'rustseo' ) : kind === 'title' ? __( 'Suggest titles with AI', 'rustseo' ) : __( 'Suggest descriptions with AI', 'rustseo' ) ),
+			state.error && h( Notice, { kind: 'poor' }, state.error ),
+			state.ideas && h( 'ul', null, state.ideas.map( ( idea, i ) => h( 'li', { key: i }, h( 'button', { type: 'button', onClick: () => { onPick( idea ); set( {} ); } }, idea ) ) ) ) );
+	}
+
+	/** One thing the page is about. The form comes from Schema\\Types in PHP. */
+	function Thing( { entry, live, onChange, onRemove } ) {
+		const type = cfg.things[ entry.type ];
+		const values = entry.values || {};
+		const set = ( path, v ) => onChange( { ...entry, values: { ...values, [ path ]: v } } );
+		const missing = Object.entries( type.fields ).filter( ( [ path, f ] ) => f[ 2 ] && ! String( values[ path ] || '' ).trim() ).map( ( [ , f ] ) => f[ 0 ] );
+		const control = ( [ path, [ label, kind, need ] ] ) => {
+			const p = { key: path, label: need ? label + ' *' : label, value: values[ path ] || '', onChange: ( v ) => set( path, v ) };
+			if ( typeof kind === 'object' ) { return h( Select, { ...p, options: kind } ); }
+			if ( kind === 'image' ) { return h( ImageInput, p ); }
+			if ( [ 'lines', 'steps', 'long' ].includes( kind ) ) { return h( Text, { ...p, rows: 4 } ); }
+			return h( Text, { ...p, type: { date: 'date', datetime: 'datetime-local', number: 'number', minutes: 'number', url: 'url' }[ kind ] || 'text', step: kind === 'number' ? 'any' : undefined } );
+		};
+		return h( 'fieldset', { className: 'rseo-thing' },
+			h( 'legend', null, type.label ),
+			type.kinds && h( Select, { label: __( 'More exactly', 'rustseo' ), value: entry.kind, onChange: ( kind ) => onChange( { ...entry, kind } ), options: { '': type.label, ...Object.fromEntries( type.kinds.map( ( k ) => [ k, k.replace( /([a-z])([A-Z])/g, '$1 $2' ) ] ) ) } } ),
+			entry.type !== 'JobPosting' && h( Text, { label: __( 'Name', 'rustseo' ), placeholder: live.title, value: entry.name, onChange: ( name ) => onChange( { ...entry, name } ) } ),
+			Object.entries( type.fields ).map( control ),
+			missing.length > 0 && h( Notice, { kind: 'ok' }, __( 'Not added to the page yet. Still needed:', 'rustseo' ) + ' ' + missing.join( ', ' ) ),
+			h( 'button', { type: 'button', className: 'rseo-link is-danger', onClick: onRemove }, __( 'Remove', 'rustseo' ) ) );
+	}
+
+	function SchemaFields( { fields, set, live } ) {
+		if ( ! cfg.advanced ) { return h( 'p', { className: 'rseo-help' }, __( 'Ask an editor if this page needs special schema.', 'rustseo' ) ); }
+		let things = [];
+		try { things = JSON.parse( fields.things || '[]' ); } catch ( e ) { /* Start fresh. */ }
+		things = things.filter( ( t ) => cfg.things[ t.type ] );
+		const store = ( list ) => set( 'things', list.length ? JSON.stringify( list ) : '' );
+		const usual = ( name ) => __( 'Usual', 'rustseo' ) + ` (${ name })`;
+		return h( wp.element.Fragment, null,
+			h( Select, { label: __( 'Page type', 'rustseo' ), value: fields.schema_page, onChange: ( v ) => set( 'schema_page', v ), options: { '': usual( cfg.pageTypes[ cfg.defaults.schema_page ] ), ...cfg.pageTypes } } ),
+			h( Select, { label: __( 'Article type', 'rustseo' ), value: fields.schema_article, onChange: ( v ) => set( 'schema_article', v ), options: { '': usual( cfg.articleTypes[ cfg.defaults.schema_article ] ), ...cfg.articleTypes } } ),
+			things.map( ( entry, i ) => h( Thing, { key: i + entry.type, entry, live, onChange: ( next ) => store( things.map( ( t, j ) => ( j === i ? next : t ) ) ), onRemove: () => store( things.filter( ( t, j ) => j !== i ) ) } ) ),
+			things.length < 10 && h( Select, { label: things.length ? __( 'Add another', 'rustseo' ) : __( 'What is this page about?', 'rustseo' ), help: __( 'Adds details search engines can show, such as event dates or recipe times. Only describe what visitors can see on the page.', 'rustseo' ), value: '', onChange: ( type ) => type && store( [ ...things, { type, kind: '', name: '', values: Object.fromEntries( Object.entries( cfg.things[ type ].fields ).filter( ( [ , f ] ) => typeof f[ 1 ] === 'object' && ! ( '' in f[ 1 ] ) ).map( ( [ path, f ] ) => [ path, Object.keys( f[ 1 ] )[ 0 ] ] ) ) } ] ), options: { '': __( 'Choose…', 'rustseo' ), ...Object.fromEntries( Object.entries( cfg.things ).map( ( [ id, t ] ) => [ id, t.label ] ) ) } } ),
+			h( SchemaJson, { value: fields.schema_custom, onChange: ( v ) => set( 'schema_custom', v ) } ) );
+	}
+
 	function AdvancedFields( { fields, set, live } ) {
 		const robots = ( fields.robots || '' ).split( ',' ).filter( Boolean );
 		const flip = ( name, on ) => set( 'robots', ( on ? [ ...robots, name ] : robots.filter( ( r ) => r !== name ) ).join( ',' ) );
@@ -92,9 +145,7 @@
 				h( Toggle, { label: __( 'No text snippet', 'rustseo' ), checked: robots.includes( 'nosnippet' ), onChange: ( v ) => flip( 'nosnippet', v ) } ),
 				h( Toggle, { label: __( 'Keep its images out of image search', 'rustseo' ), checked: robots.includes( 'noimageindex' ), onChange: ( v ) => flip( 'noimageindex', v ) } ),
 				h( Text, { label: __( 'Canonical address', 'rustseo' ), type: 'url', help: __( 'Only if this repeats another page. Enter that page’s address.', 'rustseo' ), value: fields.canonical, placeholder: live.url || cfg.url, onChange: ( v ) => set( 'canonical', v ) } ),
-				isPost && h( Select, { label: __( 'Page type', 'rustseo' ), value: fields.schema_page, onChange: ( v ) => set( 'schema_page', v ), options: { '': __( 'Usual', 'rustseo' ) + ` (${ cfg.pageTypes[ cfg.defaults.schema_page ] })`, ...cfg.pageTypes } } ),
-				isPost && h( Select, { label: __( 'Article type', 'rustseo' ), value: fields.schema_article, onChange: ( v ) => set( 'schema_article', v ), options: { '': __( 'Usual', 'rustseo' ) + ` (${ cfg.articleTypes[ cfg.defaults.schema_article ] })`, ...cfg.articleTypes } } ),
-				h( SchemaJson, { value: fields.schema_custom, onChange: ( v ) => set( 'schema_custom', v ) } )
+				! isPost && h( SchemaJson, { value: fields.schema_custom, onChange: ( v ) => set( 'schema_custom', v ) } )
 			)
 		);
 	}
@@ -145,6 +196,7 @@
 		[ __( 'Content checks', 'rustseo' ), ContentChecks, true ],
 		[ __( 'Link ideas', 'rustseo' ), LinkIdeas, false, true ],
 		[ __( 'Sharing', 'rustseo' ), SocialFields, false ],
+		[ __( 'Schema', 'rustseo' ), SchemaFields, false, true ],
 		[ __( 'Advanced', 'rustseo' ), AdvancedFields, false ],
 	] );
 

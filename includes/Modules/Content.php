@@ -17,6 +17,7 @@ class Content extends Module {
 		$cap = 'edit_others_posts';
 		$this->route( '/content', 'GET', array( $this, 'content' ), $cap );
 		$this->route( '/content', 'POST', array( $this, 'save_content' ), $cap );
+		$this->route( '/lookup', 'GET', array( $this, 'lookup' ), $cap );
 		$this->route( '/audit', 'GET', array( $this, 'batch' ), $cap );
 		$this->route( '/audit', 'POST', array( $this, 'save_scores' ), 'edit_posts' ); // Each post's own rights are checked.
 	}
@@ -64,6 +65,14 @@ class Content extends Module {
 			);
 		}
 		return array( 'rows' => $rows, 'total' => (int) $query->found_posts, 'pages' => (int) $query->max_num_pages );
+	}
+
+	/** Find pages by name, or name pages by id. For pickers. */
+	public function lookup( $request ) {
+		$ids   = array_filter( array_map( 'absint', explode( ',', (string) $request['ids'] ) ) );
+		$query = array( 'post_type' => array_keys( Plugin::post_types() ), 'post_status' => 'publish', 'posts_per_page' => $ids ? 100 : 8 );
+		$posts = get_posts( $query + ( $ids ? array( 'post__in' => $ids, 'orderby' => 'post__in' ) : array( 's' => sanitize_text_field( (string) $request['search'] ) ) ) );
+		return array_map( static fn( $p ) => array( 'id' => $p->ID, 'title' => html_entity_decode( get_the_title( $p ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ?: __( '(no title)', 'rustseo' ) ), $posts );
 	}
 
 	public function save_content( $request ) {

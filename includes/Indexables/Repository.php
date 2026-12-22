@@ -16,7 +16,7 @@ defined( 'ABSPATH' ) || exit;
 final class Repository {
 
 	/** Bump when Builder's output changes shape. */
-	const FORMAT = 1;
+	const FORMAT = 2;
 
 	/** Context kind => object_type. Kinds missing here are never stored. */
 	const TYPES = array( 'home' => 'home', 'post' => 'post', 'term' => 'term', 'author' => 'user', 'archive' => 'archive' );
@@ -31,6 +31,7 @@ final class Repository {
 	/** Make every row stale. */
 	public static function expire_all() {
 		update_option( 'rustseo_index_v', substr( md5( microtime() . wp_rand() ), 0, 12 ), true );
+		update_option( 'rustseo_index_t', time(), true ); // Tells the schema feeds when everything changed.
 	}
 
 	/** Data for the page being viewed. */

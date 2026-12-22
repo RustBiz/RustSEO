@@ -56,7 +56,7 @@
 .rseo-field { min-width: 0; margin: 0 0 16px; padding: 0; border: 0; }
 .rseo-field label, .rseo-field legend { display: block; margin: 0 0 4px; padding: 0; font-weight: 600; }
 .rseo-field .rseo-check { font-weight: 400; }
-.rseo-field :is(input[type=text], input[type=url], input[type=number], select, textarea) { width: 100%; max-width: none; min-height: 38px; margin: 0; padding: 6px 10px; border: 1px solid #8a929a; border-radius: 5px; background-color: #fff; color: var(--ink); font-size: 14px; line-height: 1.5; }
+.rseo-field :is(input[type=text], input[type=url], input[type=number], input[type=date], input[type=datetime-local], select, textarea) { width: 100%; max-width: none; min-height: 38px; margin: 0; padding: 6px 10px; border: 1px solid #8a929a; border-radius: 5px; background-color: #fff; color: var(--ink); font-size: 14px; line-height: 1.5; }
 .rseo-field select { padding-right: 28px; }
 .rseo-field ::placeholder { color: #6b737b; opacity: 1; }
 .rseo-field .rseo-mono, .rseo code { font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
@@ -97,6 +97,18 @@
 .rseo-notice.good { background: #dff3e7; color: #0f4d2c; }
 .rseo-notice.ok { background: #fdf0d5; color: #613e00; }
 .rseo-notice.poor { background: #fce4e0; color: #84200f; }
+
+.rseo-picks { margin: 0 0 10px 20px; }
+.rseo-picks li { margin: 0; padding: 6px 0; }
+.rseo-picks li > span { margin-right: 16px; font-weight: 500; }
+.rseo-picks .rseo-link { margin-right: 12px; }
+.rseo-thing { margin: 0 0 20px; padding: 12px 12px 14px; border: 1px solid var(--line); border-radius: 8px; }
+.rseo-thing legend { padding: 0 6px; font-weight: 600; }
+.rseo-ideas { margin: -6px 0 16px; }
+.rseo-ideas ul { margin: 6px 0 0; }
+.rseo-ideas li { margin: 0 0 4px; }
+.rseo-ideas li button { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 5px; background: var(--soft); color: var(--ink); text-align: left; cursor: pointer; }
+.rseo-ideas li button:hover { border-color: var(--rust); }
 
 /* ---------- Tables ---------- */
 .rseo-bar { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }

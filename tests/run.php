@@ -65,7 +65,7 @@ function fresh() {
 
 /* ---------- Clean slate ---------- */
 global $wpdb;
-foreach ( get_posts( array( 'post_type' => array( 'post', 'page' ), 'post_status' => 'any,trash', 'numberposts' => -1 ) ) as $p ) {
+foreach ( get_posts( array( 'post_type' => array( 'post', 'page', 'wp_block' ), 'post_status' => array( 'any', 'trash' ), 'numberposts' => -1 ) ) as $p ) {
 	wp_delete_post( $p->ID, true );
 }
 foreach ( array( 'redirects', 'notfound', 'indexables', 'keyphrases', 'links' ) as $t ) {
@@ -242,6 +242,108 @@ fresh();
 test( 'works without readable addresses', str_starts_with( json_decode( fetch( '/?rest_route=/rustseo/v1/head&url=' . rawurlencode( "/?p=$article" ) )->body, true )['title'] ?? '', 'Keeping Hens' ) && home_url( "/?p=$article" ) === tag( fetch( "/?p=$article" ), $CANON ) );
 update_option( 'permalink_structure', '/%postname%/' );
 fresh();
+
+section( 'Schema pieces and blocks' );
+$nodes = static function ( $path ) {
+	preg_match( '#<script type="application/ld\+json">(.*?)</script>#s', fetch( $path )->body, $m );
+	$out = array();
+	foreach ( json_decode( $m[1] ?? '{}', true )['@graph'] ?? array() as $node ) {
+		$out[ implode( '+', (array) $node['@type'] ) ] = $node;
+	}
+	return $out;
+};
+$things = static fn( $list ) => Fields::save( 'post', $article, array( 'things' => wp_json_encode( $list ) ) );
+$event  = array( 'startDate' => '2027-07-04T10:00', 'location.name' => 'Barn "A"', 'location.address' => '1 Farm Rd', 'offers.price' => '0' );
+$things( array( array( 'type' => 'Event', 'kind' => 'Festival', 'values' => $event + array( 'made.up' => 'x' ) ), array( 'type' => 'Nonsense', 'values' => array() ) ) );
+$got = $nodes( '/raising-hens/' )['Festival'] ?? array();
+test( 'typed things: nesting, free price, currency, status', 'Barn "A"' === ( $got['location']['name'] ?? '' ) && 'Place' === $got['location']['@type'] && 0 === ( $got['offers']['price'] ?? null ) && 'USD' === $got['offers']['priceCurrency'] && str_ends_with( $got['eventStatus'], 'EventScheduled' ) && ! isset( $got['made'] ), $got );
+test( 'times carry the site time zone', (bool) preg_match( '/^2027-07-04T10:00:00[+-]\d\d:\d\d$/', $got['startDate'] ?? '' ), $got['startDate'] ?? '' );
+unset( $event['startDate'] );
+$things( array( array( 'type' => 'Event', 'values' => $event ) ) );
+test( 'incomplete things are held back', ! isset( $nodes( '/raising-hens/' )['Event'] ) );
+$things( array( array( 'type' => 'Recipe', 'values' => array( 'recipeIngredient' => "2 eggs\n\n1 cup milk", 'recipeInstructions' => "Mix\nBake", 'cookTime' => '20' ) ) ) );
+$got = $nodes( '/raising-hens/' )['Recipe'] ?? array();
+test( 'lists, steps and minutes', array( '2 eggs', '1 cup milk' ) === ( $got['recipeIngredient'] ?? 0 ) && 'Bake' === $got['recipeInstructions'][1]['text'] && 'PT20M' === $got['cookTime'], $got );
+$names  = array_merge( array_keys( \RustSEO\Modules\Schema::PAGE_TYPES ), array_keys( \RustSEO\Modules\Schema::ARTICLE_TYPES ) );
+$broken = array();
+foreach ( \RustSEO\Schema\Types::all() as $id => $type ) {
+	array_push( $names, $id, ...( $type['kinds'] ?? array() ) );
+	$sample = array();
+	foreach ( $type['fields'] as $path => $f ) {
+		$sample[ $path ] = is_array( $f[1] ) ? array_key_last( $f[1] ) : ( array( 'date' => '2027-01-02', 'datetime' => '2027-01-02T03:04', 'number' => '3', 'minutes' => '5', 'url' => 'https://example.com/', 'image' => 'https://example.com/a.png' )[ $f[1] ] ?? 'Sample' );
+	}
+	$things( array( array( 'type' => $id, 'values' => $sample ) ) );
+	$node = array_filter( \RustSEO\Modules\Schema::graph( \RustSEO\Core\Context::for_post( get_post( $article ) ) ), static fn( $n ) => str_contains( $n['@id'] ?? '', '#' . strtolower( $id ) ) );
+	$node = reset( $node );
+	if ( ! $node || str_contains( wp_json_encode( $node ), '"Thing"' ) || count( $node ) < 4 ) {
+		$broken[] = $id;
+	}
+}
+test( 'every type builds, with no untyped parts', ! $broken, $broken );
+test( 'more than 50 schema types', count( array_unique( $names ) ) > 50, count( array_unique( $names ) ) );
+$things( array() );
+$faq_block = '<!-- wp:rustseo/faq --><div class="wp-block-rustseo-faq"><!-- wp:details --><details class="wp-block-details"><summary>Do hens swim?</summary><!-- wp:paragraph --><p>Rarely &amp; badly.</p><!-- /wp:paragraph --></details><!-- /wp:details --></div><!-- /wp:rustseo/faq -->';
+$loose     = '<!-- wp:details --><details class="wp-block-details"><summary>Not a question</summary><!-- wp:paragraph --><p>Skip me.</p><!-- /wp:paragraph --></details><!-- /wp:details -->';
+$pattern   = wp_insert_post( array( 'post_type' => 'wp_block', 'post_title' => 'P', 'post_status' => 'publish', 'post_content' => wp_slash( $faq_block ) ) );
+$howto     = '<!-- wp:rustseo/howto {"minutes":30,"supplies":"Wood\nNails"} --><div class="wp-block-rustseo-howto"><ol><!-- wp:rustseo/howto-step --><li class="wp-block-rustseo-howto-step"><strong class="rustseo-step-name">Cut</strong><div><!-- wp:paragraph --><p>Cut the wood.</p><!-- /wp:paragraph --></div></li><!-- /wp:rustseo/howto-step --></ol></div><!-- /wp:rustseo/howto -->';
+$blocks    = wp_insert_post( array( 'post_title' => 'Blocks', 'post_status' => 'publish', 'post_content' => wp_slash( '<!-- wp:block {"ref":' . $pattern . '} /-->' . $loose . $howto ) ) );
+$got       = $nodes( '/blocks/' );
+test( 'FAQ block, even in a synced pattern, without loose Details', array( 'Do hens swim?' ) === array_column( $got['WebPage+FAQPage']['mainEntity'] ?? array(), 'name' ), array_keys( $got ) );
+test( 'How-to block', 'PT30M' === ( $got['HowTo']['totalTime'] ?? '' ) && 'Nails' === $got['HowTo']['supply'][1]['name'] && array( 'Cut', 'Cut the wood.' ) === array( $got['HowTo']['step'][0]['name'], $got['HowTo']['step'][0]['text'] ), $got['HowTo'] ?? '' );
+wp_update_post( array( 'ID' => $pattern, 'post_content' => wp_slash( str_replace( 'swim', 'dance', $faq_block ) ) ) );
+test( 'editing a pattern updates pages that use it', str_contains( fetch( '/blocks/' )->body, '"name":"Do hens dance?"' ) );
+update_user_meta( 1, 'rustseo_author_job', 'Farmer' );
+Repository::expire_all();
+test( 'author details', 'Farmer' === ( $nodes( '/raising-hens/' )['Person']['jobTitle'] ?? '' ) );
+delete_user_meta( 1, 'rustseo_author_job' );
+
+section( 'AI: feeds, llms.txt and crawlers' );
+test( 'feeds are off until chosen', 404 === fetch( '/schemamap.xml' )->code && 404 === fetch( '/schema/site.jsonl' )->code && 404 === fetch( '/llms.txt' )->code );
+Settings::update( array( 'schemamap_on' => true, 'llms_on' => true ) );
+fresh();
+$map = fetch( '/schemamap.xml' );
+$xml = simplexml_load_string( $map->body );
+test( 'schema map follows the draft spec', $xml && 'structuredData/schema.org' === (string) $xml->url[0]->children( 'http://schema.org/schemas/schemafeed/0.1' )->contentType, $map->body );
+$ids = array();
+$bad = array();
+foreach ( $xml->url as $url ) {
+	$feed = fetch( (string) $url->loc );
+	foreach ( explode( "\n", trim( $feed->body ) ) as $line ) {
+		$node = json_decode( $line, true );
+		if ( ! $node || 'https://schema.org' !== ( $node['@context'] ?? '' ) || empty( $node['@type'] ) ) {
+			$bad[] = $line;
+		}
+		$ids[] = $node['@id'] ?? uniqid();
+	}
+	test( $url->loc . ' is served', 200 === $feed->code && str_contains( $feed->headers, 'application/x-jsonlines' ) );
+}
+test( 'every line is one valid object', ! $bad, $bad );
+test( 'nothing is repeated', count( $ids ) === count( array_unique( $ids ) ) );
+test( 'hidden and locked pages stay out', ! str_contains( implode( $ids ), '/locked/' ) );
+test( 'pages past the end are 404', 404 === fetch( '/schema/post-99.jsonl' )->code && 404 === fetch( '/schema/wp_block-1.jsonl' )->code );
+test( 'the robots.txt line is separate', ! str_contains( fetch( '/robots.txt' )->body, 'Schemamap:' ) );
+Settings::update( array( 'schemamap_robots' => true ) );
+test( 'and can be turned on', str_contains( fetch( '/robots.txt' )->body, 'Schemamap: ' . home_url( '/schemamap.xml' ) ) );
+Settings::update( array( 'llms_mode' => 'picked', 'llms_pages' => array( $child, $secret, $article, 'x' ), 'llms_intro' => 'We raise hens.' ) );
+$llms = fetch( '/llms.txt' )->body;
+test( 'llms.txt picks keep their order and skip locked pages', strpos( $llms, '/story/team/' ) < strpos( $llms, '/raising-hens/' ) && ! str_contains( $llms, 'Locked' ) && str_contains( $llms, 'We raise hens.' ) && ! str_contains( $llms, '## Posts' ), $llms );
+Settings::update( array( 'llms_mode' => 'both' ) );
+$llms = fetch( '/llms.txt' )->body;
+test( 'picks are not repeated below', str_contains( $llms, '## Posts' ) && 1 === substr_count( $llms, '/raising-hens/' ) );
+$as = static function ( $agent, $path = '/' ) {
+	$ch = curl_init( home_url( $path ) );
+	curl_setopt_array( $ch, array( CURLOPT_RETURNTRANSFER => true, CURLOPT_USERAGENT => $agent, CURLOPT_PROXY => '' ) );
+	curl_exec( $ch );
+	return curl_getinfo( $ch, CURLINFO_RESPONSE_CODE );
+};
+Settings::update( array( 'block_ai_training' => true, 'block_ai_search' => false ) );
+test( 'asking is not refusing', 200 === $as( 'GPTBot/1.4' ) );
+Settings::update( array( 'block_ai_hard' => true ) );
+test( 'refusal: only chosen crawlers, never robots.txt', 403 === $as( 'Mozilla/5.0 (compatible; GPTBot/1.4)' ) && 200 === $as( 'GPTBot/1.4', '/robots.txt' ) && 200 === $as( 'OAI-SearchBot/1.0' ) && 200 === $as( 'Mozilla/5.0 (compatible; Googlebot/2.1)' ) );
+Settings::update( array( 'block_ai_hard' => false ) );
+test( 'AI ideas need a provider', 400 === rest( 'POST', '/rustseo/v1/ai/suggest', array( 'kind' => 'title' ) )->code );
+add_filter( 'rustseo_ai_ideas', static fn( $x, $about ) => array( $about['kind'] . ' <b>one</b>', '' ), 10, 2 );
+test( 'another plugin can supply ideas', array( 'title one' ) === ( rest( 'POST', '/rustseo/v1/ai/suggest', array( 'kind' => 'title', 'content' => 'x' ) )->data['ideas'] ?? 0 ) );
 
 section( 'Keyphrases, links and scores' );
 $focus = static fn( $id, $text ) => Fields::save( 'post', $id, array( 'focus' => $text ) );

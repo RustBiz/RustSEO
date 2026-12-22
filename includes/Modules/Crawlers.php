@@ -1,29 +1,32 @@
 <?php
 namespace RustSEO\Modules;
 
-use RustSEO\Core\{Fields, Module, Plugin, Settings, Variables};
+use RustSEO\Core\{Module, Plugin, Settings};
 
 defined( 'ABSPATH' ) || exit;
 
-/** robots.txt, AI crawler rules and llms.txt. */
+/** robots.txt and AI crawler rules. */
 class Crawlers extends Module {
 
 	/** Collect text to train models. */
 	const AI_TRAINING = array( 'GPTBot', 'ClaudeBot', 'CCBot', 'Google-Extended', 'Applebot-Extended', 'meta-externalagent', 'Bytespider', 'Amazonbot', 'cohere-training-data-crawler', 'Diffbot' );
 
 	/** Fetch pages to answer someone's question, usually with a link back. */
-	const AI_SEARCH = array( 'OAI-SearchBot', 'ChatGPT-User', 'Claude-SearchBot', 'Claude-User', 'PerplexityBot', 'Perplexity-User', 'DuckAssistBot', 'MistralAI-User' );
+	const AI_SEARCH = array( 'OAI-SearchBot', 'ChatGPT-User', 'Claude-SearchBot', 'Claude-User', 'PerplexityBot', 'Perplexity-User', 'DuckAssistBot', 'MistralAI-User', 'meta-webindexer', 'meta-externalfetcher' );
+
+	/** Names that only exist in robots.txt. No visitor ever identifies itself this way. */
+	const RULE_ONLY = array( 'Google-Extended', 'Applebot-Extended' );
 
 	public function front_hooks() {
 		add_filter( 'robots_txt', array( $this, 'robots' ), 20, 2 );
-		add_action( 'wp_loaded', array( $this, 'serve_llms' ), 20 );
+		add_action( 'wp_loaded', array( $this, 'refuse' ), 5 );
 	}
 
 	public function robots( $output, $public ) {
 		if ( ! $public ) {
 			return $output;
 		}
-		$block = array_merge( Settings::get( 'block_ai_training' ) ? self::AI_TRAINING : array(), Settings::get( 'block_ai_search' ) ? self::AI_SEARCH : array() );
+		$block = self::blocked();
 		if ( $block ) {
 			$output .= "\n" . implode( "\n", array_map( static fn( $b ) => "User-agent: $b", $block ) ) . "\nDisallow: /\n";
 		}
@@ -37,47 +40,41 @@ class Crawlers extends Module {
 		return $output;
 	}
 
-	/** /llms.txt: a plain list of the site's main pages. */
-	public function serve_llms() {
-		if ( '/llms.txt' !== Plugin::request_path() || ! Settings::get( 'llms_on' ) ) {
+	/** Crawlers the site owner chose to turn away. */
+	private static function blocked() {
+		return array_merge( Settings::get( 'block_ai_training' ) ? self::AI_TRAINING : array(), Settings::get( 'block_ai_search' ) ? self::AI_SEARCH : array() );
+	}
+
+	/**
+	 * robots.txt is a request; this is a refusal, for crawlers that ignore it.
+	 * robots.txt itself stays readable, so they can learn the rule.
+	 */
+	public function refuse() {
+		$agent = sanitize_text_field( wp_unslash( $_SERVER['HTTP_USER_AGENT'] ?? '' ) );
+		if ( '' === $agent || ! Settings::get( 'block_ai_hard' ) || '/robots.txt' === Plugin::request_path() || is_user_logged_in() ) {
 			return;
 		}
-		$clean = static fn( $t ) => trim( preg_replace( '/[\r\n\[\]]+/', ' ', html_entity_decode( wp_strip_all_tags( $t ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) );
-		$out   = '# ' . $clean( get_bloginfo( 'name' ) ) . "\n\n> " . $clean( get_bloginfo( 'description' ) ) . "\n";
-		foreach ( Plugin::post_types() as $name => $type ) {
-			if ( Settings::get( "pt_{$name}_noindex" ) ) {
-				continue;
-			}
-			// Cornerstone pages first, then the newest.
-			$star  = get_posts( array( 'post_type' => $name, 'posts_per_page' => 20, 'has_password' => false, 'meta_key' => Fields::PREFIX . 'cornerstone', 'meta_value' => '1' ) ); // phpcs:ignore WordPress.DB.SlowDBQuery
-			$posts = array_merge( $star, get_posts( array( 'post_type' => $name, 'posts_per_page' => 20, 'has_password' => false, 'exclude' => wp_list_pluck( $star, 'ID' ) ) ) );
-			$lines = '';
-			foreach ( array_slice( $posts, 0, 20 ) as $post ) {
-				if ( '1' !== Fields::get( 'post', $post->ID, 'noindex' ) ) {
-					$lines .= '- [' . $clean( $post->post_title ) . '](' . get_permalink( $post ) . '): ' . $clean( Variables::replace( Fields::get( 'post', $post->ID, 'description' ), array( 'post' => $post ) ) ?: Variables::excerpt( $post, 120 ) ) . "\n";
-				}
-			}
-			if ( $lines ) {
-				$out .= "\n## " . $clean( $type->labels->name ) . "\n\n" . $lines;
+		foreach ( array_diff( self::blocked(), self::RULE_ONLY ) as $bot ) {
+			if ( false !== stripos( $agent, $bot ) ) {
+				status_header( 403 );
+				nocache_headers();
+				header( 'Content-Type: text/plain; charset=UTF-8' );
+				echo 'This site does not allow this crawler. See /robots.txt.';
+				exit;
 			}
 		}
-		status_header( 200 );
-		header( 'Content-Type: text/plain; charset=UTF-8' );
-		header( 'X-Robots-Tag: noindex' );
-		echo $out; // phpcs:ignore WordPress.Security.EscapeOutput -- plain text.
-		exit;
 	}
 
 	public function settings() {
 		return array(
 			array(
-				'tab'    => 'crawlers',
+				'tab'    => 'ai',
 				'title'  => __( 'AI crawlers', 'rustseo' ),
-				'desc'   => __( 'Adds rules to robots.txt. Well-behaved crawlers obey it; it cannot force anyone to.', 'rustseo' ),
+				'desc'   => __( 'Adds rules to robots.txt, which well-behaved crawlers obey.', 'rustseo' ),
 				'fields' => array(
 					array( 'id' => 'block_ai_training', 'type' => 'toggle', 'label' => __( 'Ask AI companies not to train on this site', 'rustseo' ), 'help' => implode( ', ', self::AI_TRAINING ) ),
 					array( 'id' => 'block_ai_search', 'type' => 'toggle', 'label' => __( 'Ask AI search tools not to read this site', 'rustseo' ), 'help' => __( 'This also removes you from their answers, and the links in them.', 'rustseo' ) . ' ' . implode( ', ', self::AI_SEARCH ) ),
-					array( 'id' => 'llms_on', 'type' => 'toggle', 'label' => __( 'Publish llms.txt', 'rustseo' ), 'help' => __( 'A plain list of your main pages for AI tools. It is a proposal, not a standard, and few tools are known to read it.', 'rustseo' ) ),
+					array( 'id' => 'block_ai_hard', 'type' => 'toggle', 'label' => __( 'Refuse them at the server too', 'rustseo' ), 'help' => __( 'For crawlers that ignore robots.txt. Sends an error page to the ones chosen above. Pages served from a cache or CDN may still get through.', 'rustseo' ) ),
 				),
 			),
 			array(

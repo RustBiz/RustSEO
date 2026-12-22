@@ -3,6 +3,8 @@ namespace RustSEO\Modules;
 
 use RustSEO\Core\{Context, Fields, Module, Plugin, Settings, Variables};
 
+use RustSEO\Schema\Types;
+
 defined( 'ABSPATH' ) || exit;
 
 /** Loads the SEO panel in the block editor, the classic editor and on term screens. */
@@ -60,6 +62,8 @@ class Editor extends Module {
 			),
 			'pageTypes'    => Schema::PAGE_TYPES,
 			'articleTypes' => Schema::ARTICLE_TYPES,
+			'things'       => 'post' === $kind ? Types::all() : array(),
+			'ai'           => Ai::available(),
 			'home'       => home_url(),
 			'url'        => $ctx->url(),
 			'siteName'   => html_entity_decode( get_bloginfo( 'name' ), ENT_QUOTES, 'UTF-8' ),

@@ -53,7 +53,7 @@ final class Settings {
 	private static function empty_value( $type ) {
 		return match ( $type ) {
 			'toggle'          => false,
-			'checks', 'hours' => array(),
+			'checks', 'hours', 'posts' => array(),
 			'number'          => 0,
 			default           => '',
 		};
@@ -108,6 +108,8 @@ final class Settings {
 				return array_key_exists( (string) $value, $field['options'] ) ? (string) $value : ( $field['default'] ?? '' );
 			case 'checks':
 				return array_values( array_intersect( array_map( 'strval', (array) $value ), array_map( 'strval', array_keys( $field['options'] ) ) ) );
+			case 'posts':
+				return array_slice( array_values( array_unique( array_filter( array_map( 'absint', (array) $value ) ) ) ), 0, 100 );
 			case 'image':
 				return esc_url_raw( (string) $value );
 			case 'textarea':

@@ -87,8 +87,8 @@ class Sitemaps extends Module {
 		return $body;
 	}
 
-	/** Types included in the sitemap. */
-	private function post_types() {
+	/** Post types that may be listed. Also used by the schema feeds. */
+	public static function post_types() {
 		return array_filter( array_keys( Plugin::post_types() ), static fn( $t ) => ! Settings::get( "pt_{$t}_noindex" ) && ! in_array( $t, (array) Settings::get( 'sitemap_skip' ), true ) );
 	}
 
@@ -102,8 +102,8 @@ class Sitemaps extends Module {
 
 	private function index() {
 		$items = array();
-		foreach ( $this->post_types() as $type ) {
-			$count = $this->post_query( $type, 1, true );
+		foreach ( self::post_types() as $type ) {
+			$count = self::count( $type );
 			for ( $i = 1; $i <= ceil( $count / self::PER_PAGE ); $i++ ) {
 				$items[] = array( $type . '-sitemap' . ( $i > 1 ? $i : '' ), get_lastpostmodified( 'gmt', $type ) );
 			}
@@ -129,8 +129,16 @@ class Sitemaps extends Module {
 		return $time ? '<lastmod>' . gmdate( DATE_W3C, $time ) . '</lastmod>' : '';
 	}
 
+	public static function count( $type ) {
+		return self::post_query( $type, 1, self::PER_PAGE, true );
+	}
+
+	public static function posts( $type, $page, $per_page = self::PER_PAGE ) {
+		return self::post_query( $type, $page, $per_page );
+	}
+
 	/** Published, indexable, not password protected. Returns posts, or a count. */
-	private function post_query( $type, $page, $count = false ) {
+	private static function post_query( $type, $page, $per_page, $count = false ) {
 		global $wpdb;
 		$where = $wpdb->prepare(
 			"FROM $wpdb->posts p LEFT JOIN $wpdb->postmeta m ON m.post_id = p.ID AND m.meta_key = %s
@@ -142,18 +150,18 @@ class Sitemaps extends Module {
 		if ( $count ) {
 			return (int) $wpdb->get_var( "SELECT COUNT(*) $where" );
 		}
-		$ids = $wpdb->get_col( "SELECT p.ID $where ORDER BY p.post_modified_gmt DESC, p.ID DESC" . $wpdb->prepare( ' LIMIT %d OFFSET %d', self::PER_PAGE, ( $page - 1 ) * self::PER_PAGE ) );
+		$ids = $wpdb->get_col( "SELECT p.ID $where ORDER BY p.post_modified_gmt DESC, p.ID DESC" . $wpdb->prepare( ' LIMIT %d OFFSET %d', $per_page, ( $page - 1 ) * $per_page ) );
 		// phpcs:enable
 		return $ids ? get_posts( array( 'post_type' => $type, 'post__in' => $ids, 'orderby' => 'post__in', 'posts_per_page' => -1, 'post_status' => 'publish', 'ignore_sticky_posts' => true, 'suppress_filters' => false ) ) : array();
 	}
 
 	private function urlset( $name, $page ) {
 		$rows = array();
-		if ( in_array( $name, $this->post_types(), true ) ) {
+		if ( in_array( $name, self::post_types(), true ) ) {
 			if ( 'page' === $name && 1 === $page && 'page' !== get_option( 'show_on_front' ) ) {
 				$rows[] = array( 'loc' => home_url( '/' ), 'mod' => get_lastpostmodified( 'gmt' ) );
 			}
-			foreach ( $this->post_query( $name, $page ) as $post ) {
+			foreach ( self::posts( $name, $page ) as $post ) {
 				$url       = get_permalink( $post );
 				$canonical = Fields::get( 'post', $post->ID, 'canonical' );
 				if ( $canonical && untrailingslashit( $canonical ) !== untrailingslashit( $url ) ) {

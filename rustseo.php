@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       RustSEO
  * Description:       Fast, complete SEO: titles, schema, sitemaps, share cards, breadcrumbs, redirects, internal links and live content checks. Every feature included. No upsells, no ads, no tracking.
- * Version:           0.2.0
+ * Version:           0.3.0
  * Requires at least: 6.5
  * Requires PHP:      8.2
  * Author:            RustBiz
@@ -32,11 +32,14 @@
  *   Repository.php   Reads, stores and resolves rows.
  *   Watcher.php      Drops rows when something they depend on changes.
  * includes/Modules/  One file per feature.
+ * includes/Schema/     Schema, one class per piece. Types.php lists the things a
+ *                      page can be about (events, recipes...): add new ones there.
  * assets/js/         No build step: plain JS on WordPress's bundled React.
  *   analysis.js      Content analysis. No DOM, no WordPress; runs in Node too.
  *   audit.js         Scores every page, using analysis.js.
  *   ui.js            Shared components (previews, fields, dialogs).
  *   editor.js        The SEO panel for posts and terms.
+ *   blocks.js        FAQ and How-to blocks.
  *   admin.js         Admin app shell and view registry.
  *   views/*.js       One file per admin screen.
  *
@@ -54,7 +57,7 @@
 
 defined( 'ABSPATH' ) || exit;
 
-define( 'RUSTSEO_VERSION', '0.2.0' );
+define( 'RUSTSEO_VERSION', '0.3.0' );
 define( 'RUSTSEO_FILE', __FILE__ );
 define( 'RUSTSEO_DIR', plugin_dir_path( __FILE__ ) );
 define( 'RUSTSEO_URL', plugin_dir_url( __FILE__ ) );

@@ -15,6 +15,7 @@
 		social: __( 'Sharing', 'rustseo' ),
 		sitemaps: __( 'Sitemap', 'rustseo' ),
 		crawlers: __( 'Crawlers', 'rustseo' ),
+		ai: __( 'AI', 'rustseo' ),
 	};
 
 	function Checks( { field, value, onChange } ) {
@@ -22,6 +23,31 @@
 		return h( 'fieldset', { className: 'rseo-field' }, h( 'legend', null, field.label ),
 			Object.entries( field.options ).map( ( [ id, label ] ) => h( 'label', { key: id, className: 'rseo-check' },
 				h( 'input', { type: 'checkbox', checked: picked.includes( id ), onChange: ( e ) => onChange( e.target.checked ? [ ...picked, id ] : picked.filter( ( p ) => p !== id ) ) } ), ' ', label ) ) );
+	}
+
+	/** Search for pages and put them in order. */
+	function Posts( { field, value, onChange } ) {
+		const ids = value || [];
+		const [ names, setNames ] = useState( {} );
+		const [ search, setSearch ] = useState( '' );
+		const [ found, setFound ] = useState( [] );
+		const learn = ( list ) => setNames( ( n ) => ( { ...n, ...Object.fromEntries( list.map( ( p ) => [ p.id, p.title ] ) ) } ) );
+		useEffect( () => { ids.length && api( '/lookup?ids=' + ids.join( ',' ) ).then( learn, () => {} ); }, [] );
+		useEffect( () => {
+			if ( ! search.trim() ) { setFound( [] ); return; }
+			let on = true;
+			const timer = setTimeout( () => api( '/lookup?search=' + encodeURIComponent( search ) ).then( ( r ) => { if ( on ) { setFound( r ); learn( r ); } }, () => {} ), 300 );
+			return () => { on = false; clearTimeout( timer ); };
+		}, [ search ] );
+		const move = ( i, by ) => { const next = [ ...ids ]; next.splice( i + by, 0, next.splice( i, 1 )[ 0 ] ); onChange( next ); };
+		const fresh = found.filter( ( p ) => ! ids.includes( p.id ) );
+		return h( 'fieldset', { className: 'rseo-field' }, h( 'legend', null, field.label ),
+			h( 'ol', { className: 'rseo-picks' }, ids.map( ( id, i ) => h( 'li', { key: id }, h( 'span', null, names[ id ] || '#' + id ),
+				i > 0 && h( 'button', { type: 'button', className: 'rseo-link', 'aria-label': __( 'Move up:', 'rustseo' ) + ' ' + names[ id ], onClick: () => move( i, -1 ) }, __( 'Up', 'rustseo' ) ),
+				i < ids.length - 1 && h( 'button', { type: 'button', className: 'rseo-link', 'aria-label': __( 'Move down:', 'rustseo' ) + ' ' + names[ id ], onClick: () => move( i, 1 ) }, __( 'Down', 'rustseo' ) ),
+				h( 'button', { type: 'button', className: 'rseo-link is-danger', 'aria-label': __( 'Remove:', 'rustseo' ) + ' ' + names[ id ], onClick: () => onChange( ids.filter( ( x ) => x !== id ) ) }, __( 'Remove', 'rustseo' ) ) ) ) ),
+			h( 'input', { type: 'text', placeholder: __( 'Search for a page to add', 'rustseo' ), 'aria-label': __( 'Search for a page to add', 'rustseo' ), value: search, onChange: ( e ) => setSearch( e.target.value ) } ),
+			fresh.length > 0 && h( 'div', { className: 'rseo-tags' }, fresh.map( ( p ) => h( 'button', { key: p.id, type: 'button', onClick: () => { onChange( [ ...ids, p.id ] ); setSearch( '' ); } }, p.title ) ) ) );
 	}
 
 	const sampleTitle = __( 'Sample page', 'rustseo' );
@@ -42,6 +68,7 @@
 		select: ( { field, ...p } ) => h( Select, { ...p, options: field.options } ),
 		checks: ( p ) => h( Checks, p ),
 		image: ( p ) => h( ImageInput, p ),
+		posts: ( p ) => h( Posts, p ),
 	};
 
 	function Settings( { path } ) {
@@ -69,6 +96,7 @@
 			api( '/settings', changed ).then( ( r ) => { setValues( r.values ); setSaved( r.values ); setNote( { kind: 'good', text: __( 'Settings saved.', 'rustseo' ) } ); }, ( e ) => setNote( { kind: 'poor', text: e.message } ) ).finally( () => setBusy( false ) );
 		};
 		const control = ( field ) => {
+			if ( field.show_if && ! field.show_if[ 1 ].includes( values[ field.show_if[ 0 ] ] ) ) { return null; }
 			const draw = CONTROLS[ field.type ];
 			return draw ? h( 'div', { key: field.id, className: field.half ? 'is-half' : undefined }, draw( { field, values, label: field.label, help: field.help, value: values[ field.id ], onChange: ( v ) => { setNote( null ); setValues( ( now ) => ( { ...now, [ field.id ]: v } ) ); } } ) ) : null;
 		};

@@ -39,6 +39,7 @@ final class Fields {
 		'canonical'      => array( 'url', true ),
 		'schema_page'    => array( 'word', true ),
 		'schema_article' => array( 'word', true ),
+		'things'         => array( 'things', true ), // What the page is about; see Schema\Types.
 		'schema_custom'  => array( 'json', true ),
 	);
 
@@ -109,6 +110,8 @@ final class Fields {
 				return preg_replace( '/[^A-Za-z]/', '', $value );
 			case 'robots':
 				return implode( ',', array_intersect( array( 'noarchive', 'nosnippet', 'noimageindex' ), explode( ',', $value ) ) );
+			case 'things':
+				return \RustSEO\Schema\Things::sanitize( $value );
 			case 'json':
 				// Re-encoded rather than stored raw, so it can never close the script tag.
 				$data = json_decode( $value, true );

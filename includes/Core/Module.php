@@ -23,7 +23,8 @@ abstract class Module {
 	/**
 	 * Declare settings. Returns a list of sections:
 	 * [ 'tab' => 'content', 'title' => '', 'desc' => '', 'fields' => [ [ 'id', 'type', 'label', 'help', 'default', 'options' ] ] ]
-	 * Field types: text, textarea, template, toggle, select, checks, image, number, hours.
+	 * Field types: text, textarea, template, toggle, select, checks, image, number, hours, posts.
+	 * 'show_if' => [ other id, [ values ] ] hides a field until another has one of those values.
 	 */
 	public function settings() {
 		return array();
